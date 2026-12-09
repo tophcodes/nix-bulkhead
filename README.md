@@ -11,10 +11,11 @@ and its own data directory. The host admits connections to a box from its
 reverse proxy and from services that declare an edge to it, and drops the
 rest.
 
-> **Status:** extracted from a private fleet of four NixOS hosts, where it
-> runs about 30 services. The commit history up to the extraction is that
-> fleet's history of these files. The interface still names a few of the
-> fleet's own options and is moving to generic `bulkhead.*` options.
+bulkhead comes from a private fleet of four NixOS hosts, where it runs 37
+services. The commit history before the extraction is that fleet's history
+of these files; the fleet now imports this flake.
+
+![How a declaration becomes a box, and where the importing flake takes over](docs/architecture.svg)
 
 ## What a service declares
 
@@ -68,6 +69,57 @@ importing `flake.modules.nixos.notes`.
   read-only, as systemd credentials for a NixOS box and as files under
   `/run/secrets` for a pod.
 
+## Using it from another flake
+
+```nix
+{
+  inputs.bulkhead.url = "github:tophcodes/nix-bulkhead";
+
+  outputs = inputs:
+    inputs.flake-parts.lib.mkFlake {inherit inputs;} {
+      imports = [
+        inputs.flake-parts.flakeModules.modules
+        inputs.bulkhead.flakeModules.default
+      ];
+    };
+}
+```
+
+bulkhead runs the boxes and their fence. It configures neither a reverse
+proxy nor a secret backend: it writes what they need into options of its
+own, and the importing flake translates those for the tools it runs.
+
+| Option | Level | Set by | Carries |
+|---|---|---|---|
+| `bulkhead.proxiedRuntimes` | flake | importer | runtimes besides `box` and `nixos` that a box reaches through the proxy |
+| `bulkhead.houseNetwork` | flake | importer | the network a routed LAN segment leads to (default `10.0.0.0/8`) |
+| `bulkhead.boxHostModule` | flake | importer | a NixOS module per box, for backups and the like |
+| `bulkhead.checks.hostModules` | flake | importer | stubs the VM test host needs for the importer's own options |
+| `bulkhead.addresses.{tailnet,lan}` | host | importer | this host's addresses, for doors between hosts and LAN routes |
+| `bulkhead.proxy.user` | host | importer | the proxy's user, which the fence admits |
+| `bulkhead.nativeServices` | host | importer | native services whose edges to boxes the fence admits |
+| `bulkhead.secretPath` | host | importer | where the secret backend decrypts a secret |
+| `bulkhead.routes` | host | bulkhead | routers the proxy keeps for the boxes |
+| `bulkhead.gates` | host | bulkhead | box addresses the proxy admits to a service |
+| `bulkhead.secrets` | host | bulkhead | encrypted files the backend decrypts for the boxes |
+
+With agenix-rekey, the secret half of that translation reads:
+
+```nix
+{config, lib, ...}: {
+  age.secrets = lib.mapAttrs (_: s:
+    {rekeyFile = s.file;}
+    // lib.filterAttrs (_: v: v != null) {inherit (s) generator owner group mode;})
+  config.bulkhead.secrets;
+  bulkhead.secretPath = name: config.age.secrets.${name}.path;
+}
+```
+
+The schema of `flake.services` is open: the importing flake declares the
+option again to add fields such as DNS records or a login in front of a
+route, and extends `runtime` with runtimes of its own. The module system
+merges both declarations.
+
 ## Checks
 
 Every box gets a NixOS VM test, `checks.<system>.box-<service>`. It boots the
@@ -83,6 +135,10 @@ verifies on the running system:
 - the proxy and the declared edges connect, while host root and the stranger
   do not;
 - a forged source address and a forged MAC are dropped.
+
+This repository checks two fixtures, a NixOS box and a pod, each with data,
+an edge and a LAN segment (`just box box-check-b`), and evaluates a host that
+runs all of them (`just test`).
 
 ## Specification
 
