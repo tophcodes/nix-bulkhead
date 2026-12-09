@@ -175,6 +175,29 @@ in {
     in
       s != [] && t != [] && s != t;
 
+    # Every name a service of `services` answers at, its domain's and each
+    # route's, with the service and the `bulkhead.addresses` of each host in
+    # its `hosts`. Fails on a name two services claim, and on a host that is
+    # no `nixosConfigurations` entry or does not import the runtime.
+    domainsOf = services: let
+      addressesOf = name: host:
+        (config.flake.nixosConfigurations.${host}
+          or (throw "service '${name}' runs on '${host}', which is no nixosConfigurations entry")).config.bulkhead.addresses
+        or (throw "service '${name}' runs on '${host}', which does not import the box runtime and declares no bulkhead.addresses");
+      claims = lib.concatLists (lib.mapAttrsToList (name: svc:
+        map (domain: {
+          inherit domain;
+          service = name;
+          hosts = lib.genAttrs svc.hosts (addressesOf name);
+        }) (lib.unique ([svc.domain.name] ++ lib.mapAttrsToList (_: r: r.name) svc.domain.routes)))
+      (lib.filterAttrs (_: svc: svc.domain != null) services));
+    in
+      lib.foldl' (table: c:
+        if table ? ${c.domain}
+        then throw "services '${table.${c.domain}.service}' and '${c.service}' both answer at ${c.domain}"
+        else table // {${c.domain} = {inherit (c) service hosts;};}) {}
+      claims;
+
     # A host's declared tailnet address, which a door binds to and admits.
     # Null when the host declares none.
     tailnetOf = host: config.flake.nixosConfigurations.${host}.config.bulkhead.addresses.tailnet;

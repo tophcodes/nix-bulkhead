@@ -44,6 +44,20 @@ The runtime SHALL declare only the fields it reads. An importing flake SHALL add
 - **WHEN** a service reaches `search`, and no `flake.services.search` exists
 - **THEN** evaluating `flake.serviceEdges` fails naming both services
 
+### Requirement: Every name a service answers at resolves to its hosts
+
+`flake.serviceDomains` SHALL list every name a service answers at, its `domain.name` and the `name` of each of its routes, with the service and, per host in the service's `hosts`, that host's `bulkhead.addresses` as the host declares them, including fields the importing flake adds. The runtime SHALL read none of it. Evaluating it SHALL fail when two services answer at one name, naming both services and the name, and when a host in `hosts` is no `nixosConfigurations` entry or declares no `bulkhead.addresses`.
+
+#### Scenario: A fleet renders its DNS
+
+- **WHEN** a service on host `a` answers at `notes.example.org` and `a` declares `bulkhead.addresses.lan = "10.0.0.5"`
+- **THEN** `flake.serviceDomains."notes.example.org"` names the service and carries `hosts.a.lan = "10.0.0.5"`
+
+#### Scenario: Two services claim one name
+
+- **WHEN** two services both answer at `api.example.org`
+- **THEN** evaluating `flake.serviceDomains` fails naming both services and the name
+
 ### Requirement: Fleet facts reach the runtime through options
 
 The runtime SHALL read facts about the importing fleet only through its own options: `bulkhead.houseNetwork`, `bulkhead.proxiedRuntimes` and `bulkhead.boxHostModule` at the flake level, and `bulkhead.addresses`, `bulkhead.proxy`, `bulkhead.nativeServices` and `bulkhead.secretPath` on a host. It SHALL hand what the fleet's proxy and secret backend act on to `bulkhead.routes`, `bulkhead.gates` and `bulkhead.secrets`, and SHALL set no option of a proxy or a secret backend itself.

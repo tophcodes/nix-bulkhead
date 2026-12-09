@@ -224,6 +224,20 @@ in {
     type = types.attrsOf (types.listOf (types.attrsOf types.anything));
   };
 
+  options.flake.serviceDomains = mkOption {
+    default = {};
+    description = ''
+      Every name a service answers at, from its `domain` and its routes, with
+      the service and, per host in its `hosts`, that host's
+      `bulkhead.addresses`. A service with empty `hosts` has no hosts here.
+      The runtime reads none of it; the importing flake renders its DNS from
+      it. Evaluating it fails on a name two services claim.
+    '';
+    type = types.attrsOf (types.attrsOf types.anything);
+  };
+
+  config.flake.serviceDomains = config.bulkhead.lib.domainsOf config.flake.services;
+
   config.flake.serviceEdges = lib.mapAttrs (name: svc:
     map (edge: let
       target =
