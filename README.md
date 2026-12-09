@@ -103,22 +103,41 @@ own, and the importing flake translates those for the tools it runs.
 | `bulkhead.gates` | host | bulkhead | box addresses the proxy admits to a service |
 | `bulkhead.secrets` | host | bulkhead | encrypted files the backend decrypts for the boxes |
 
-With agenix-rekey, the secret half of that translation reads:
-
-```nix
-{config, lib, ...}: {
-  age.secrets = lib.mapAttrs (_: s:
-    {rekeyFile = s.file;}
-    // lib.filterAttrs (_: v: v != null) {inherit (s) generator owner group mode;})
-  config.bulkhead.secrets;
-  bulkhead.secretPath = name: config.age.secrets.${name}.path;
-}
-```
-
 The schema of `flake.services` is open: the importing flake declares the
 option again to add fields such as DNS records or a login in front of a
 route, and extends `runtime` with runtimes of its own. The module system
 merges both declarations.
+
+## Adapters
+
+Two adapters translate those options for common tools. A host imports
+either, both or neither; without them the options stay data for a
+translation of the fleet's own.
+
+**`flake.modules.nixos.bulkhead-agenix-rekey`** decrypts every entry of
+`bulkhead.secrets` as the agenix secret of the same name, with its generator,
+owner and mode. The host imports agenix and agenix-rekey next to it.
+
+**`flake.modules.nixos.bulkhead-traefik`** serves the boxes through Traefik:
+
+- a router and a service per entry of `bulkhead.routes`, under the route's
+  name, on `bulkhead.traefik.entryPoints` (default `websecure`) with the
+  `tls` block `bulkhead.traefik.tls`;
+- the allow list `bulkhead.traefik.allowList` returns for a route, widened by
+  the route's gates: a list without the boxes' range admits exactly the boxes
+  that declare an edge;
+- a door per edge from a box on another host: an entry point, a router and an
+  allow list for that host's tailnet address;
+- further middlewares from `bulkhead.traefik.middlewaresFor`, the hook for a
+  fleet's own chains, such as a login in front of a route.
+
+The adapter writes into nixpkgs' `services.traefik` options under stable
+names, so a host changes a single router through the module system:
+
+```nix
+services.traefik.dynamicConfigOptions.http.routers.notes-api.rule =
+  lib.mkForce "Host(`notes.example.org`) && Path(`/api/v1/upload`) && Method(`POST`)";
+```
 
 ## Checks
 
@@ -134,7 +153,9 @@ verifies on the running system:
   in `systemd-analyze security`;
 - the proxy and the declared edges connect, while host root and the stranger
   do not;
-- a forged source address and a forged MAC are dropped.
+- a forged source address and a forged MAC are dropped;
+- with `bulkhead.checks.proxy`, an edge through the proxy reaches its target
+  at its domain through the Traefik adapter, and the stranger gets a 403.
 
 This repository checks two fixtures, a NixOS box and a pod, each with data,
 an edge and a LAN segment (`just box box-check-b`), and evaluates a host that

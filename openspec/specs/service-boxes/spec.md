@@ -227,12 +227,30 @@ The runtime SHALL list each of a box's `credentials` in `bulkhead.secrets`, wher
 - **WHEN** a unit in a NixOS container names `LoadCredential=db_password`
 - **THEN** it reads the decrypted value from its credentials directory and cannot write it
 
+### Requirement: The Traefik adapter enforces the gates
+A host that imports `bulkhead-traefik` SHALL serve every entry of `bulkhead.routes` as a Traefik router and service of the same name. A route for which `bulkhead.traefik.allowList` returns a list SHALL admit that list and the addresses in the route's gates, and refuse every other client. Each door SHALL be an entry point, router and allow list named after its edge.
+
+#### Scenario: A box with an edge through the proxy
+- **WHEN** the allow list of a box's route leaves out the boxes' range, and another box on the host declares an edge to it through the proxy
+- **THEN** the proxy serves that box the route, and answers every other box with 403
+
+### Requirement: The agenix-rekey adapter decrypts the box secrets
+A host that imports `bulkhead-agenix-rekey` SHALL decrypt every entry of `bulkhead.secrets` as the agenix secret of the same name, with its generator, owner, group and mode, and SHALL point `bulkhead.secretPath` at agenix's decrypted file.
+
+#### Scenario: A pod's credential
+- **WHEN** a pod declares `credentials.token` with `uid = 1000`
+- **THEN** agenix decrypts `box-<service>-token` owned by the host ID the pod's UID 1000 maps to, with mode 0400
+
 ### Requirement: Every box is checked for isolation
 Every box listed in `bulkhead.checks.boxes`, by default every service with runtime `box`, SHALL have a NixOS VM test `checks.<system>.box-<service>` that runs the box beside the boxes it reaches and a box without edges, and fails when one of the isolation requirements above does not hold.
 
 #### Scenario: A box gains a foreign file owner
 - **WHEN** a file in a box is owned by a host ID outside the box's range
 - **THEN** `checks.x86_64-linux.box-<service>` fails
+
+#### Scenario: The proxy is checked
+- **WHEN** `bulkhead.checks.proxy` is set and a box declares an edge through the proxy to another box
+- **THEN** the box's check serves the target through the Traefik adapter, and fails unless the box reaches it and the stranger box does not
 
 #### Scenario: All boxes are checked
 - **WHEN** an operator runs `nix flake check`

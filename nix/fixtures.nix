@@ -3,8 +3,8 @@
 # segment, and for a pod with data, an edge, a credential and a segment.
 #
 # box-check-b and box-check-pod each get an isolation check; both bring
-# box-check-a along as their edge's target, and the stranger comes with every
-# check.
+# box-check-a along as their edge's target, box-check-b directly and
+# box-check-pod through the proxy, and the stranger comes with every check.
 {lib, ...}: let
   # nginx on 8080, the smallest unit a check can confine, score and connect to.
   fixture = {
@@ -35,10 +35,15 @@
   };
 in {
   flake.boxes = {
-    box-check-a = fixture {
-      name = "box-check-a";
-      data = "/var/lib/box-check-a";
-    };
+    box-check-a =
+      fixture {
+        name = "box-check-a";
+        data = "/var/lib/box-check-a";
+      }
+      // {
+        # The pod reaches it through the proxy at this name.
+        domain.name = "a.box-check.test";
+      };
     box-check-b = fixture {
       name = "box-check-b";
       # The test host's bridge `lanseg`, which it keeps for the LAN checks.
@@ -72,6 +77,7 @@ in {
       {
         service = "box-check-a";
         port = "http";
+        via = "proxy";
       }
     ];
     containers = {pkgs, ...}: {
@@ -89,5 +95,8 @@ in {
     };
   };
 
-  bulkhead.checks.boxes = lib.mkForce ["box-check-b" "box-check-pod"];
+  bulkhead.checks = {
+    boxes = lib.mkForce ["box-check-b" "box-check-pod"];
+    proxy = true;
+  };
 }

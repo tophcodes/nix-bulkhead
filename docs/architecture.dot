@@ -30,8 +30,8 @@ digraph bulkhead {
 
   subgraph cluster_fleet {
     label="importing flake"; fontcolor="#4b5563"; color="#9ca3af"; style="rounded,dashed";
-    proxy   [label="reverse proxy\n(Traefik, Caddy, …)"];
-    secrets [label="secret backend\n(agenix, sops-nix, …)"];
+    proxy   [label="reverse proxy\nbulkhead-traefik, or your own"];
+    secrets [label="secret backend\nbulkhead-agenix-rekey, or your own"];
     hook    [label="bulkhead.boxHostModule\nper box: backups, registries"];
   }
 

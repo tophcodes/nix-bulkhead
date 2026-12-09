@@ -1,15 +1,38 @@
-# A host that runs every fixture box. It has no hardware behind it and is
-# never activated: `nix flake check` evaluates it, so a change that stops a
-# box from evaluating, or trips one of the host's assertions, fails here.
+# A host that runs every fixture box behind both adapters. It has no hardware
+# behind it and is never activated: `nix flake check` evaluates it, so a
+# change that stops a box from evaluating, or trips one of the host's
+# assertions, fails here.
 {
   inputs,
+  lib,
   self,
   ...
-}: {
+}: let
+  host = self.nixosConfigurations.example.config;
+in {
   flake.nixosConfigurations.example = inputs.nixpkgs.lib.nixosSystem {
     modules =
-      map (n: self.modules.nixos.${n}) ["box-check-a" "box-check-b" "box-check-pod" "box-check-stranger"]
+      map (n: self.modules.nixos.${n}) [
+        "box-check-a"
+        "box-check-b"
+        "box-check-pod"
+        "box-check-stranger"
+        "bulkhead-traefik"
+        "bulkhead-agenix-rekey"
+      ]
       ++ [
+        # agenix-rekey's option, which this host only collects.
+        {
+          options.age.secrets = lib.mkOption {
+            type = lib.types.attrsOf (lib.types.submodule ({name, ...}: {
+              freeformType = lib.types.attrsOf lib.types.anything;
+              options.path = lib.mkOption {
+                type = lib.types.str;
+                default = "/run/agenix/${name}";
+              };
+            }));
+          };
+        }
         {
           nixpkgs.hostPlatform = "x86_64-linux";
           system.stateVersion = "26.05";
@@ -27,19 +50,38 @@
           };
 
           services.traefik.enable = true;
-          bulkhead = {
-            proxy.user = "traefik";
-            addresses.lan = "10.77.0.1";
-            secretPath = name: "/run/secrets/${name}";
-          };
+          bulkhead.addresses.lan = "10.77.0.1";
+          bulkhead.traefik.tls.certResolver = "letsencrypt";
         }
       ];
   };
 
-  # Forces the evaluation without building the closure.
-  perSystem = {pkgs, ...}: {
-    checks.examples = pkgs.writeText "examples" ''
-      ${builtins.unsafeDiscardStringContext self.nixosConfigurations.example.config.system.build.toplevel.drvPath}
-    '';
+  # Forces the evaluation without building the closure, and pins what the
+  # adapters make of the fixtures.
+  perSystem = {pkgs, ...}: let
+    expect = what: actual: wanted:
+      lib.assertMsg (actual == wanted) "${what}: got ${builtins.toJSON actual}, want ${builtins.toJSON wanted}";
+    pod = host.bulkhead.boxes.box-check-pod;
+    podOwner = toString (pod.uidBase + 1000);
+    http = host.services.traefik.dynamicConfigOptions.http;
+  in {
+    checks.examples = assert expect "the pod's credential in agenix" host.age.secrets.box-box-check-pod-token {
+      rekeyFile = /dev/null;
+      owner = podOwner;
+      group = podOwner;
+      mode = "0400";
+      path = "/run/agenix/box-box-check-pod-token";
+    };
+    assert expect "the pod's credential path" pod.credentials.token.path "/run/agenix/box-box-check-pod-token";
+    assert expect "the router of box-check-a" http.routers.box-check-a {
+      service = "box-check-a";
+      rule = "Host(`a.box-check.test`)";
+      entryPoints = ["websecure"];
+      tls.certResolver = "letsencrypt";
+    };
+    assert expect "the gate of box-check-a" host.bulkhead.gates.box-check-a [pod.address];
+      pkgs.writeText "examples" ''
+        ${builtins.unsafeDiscardStringContext self.nixosConfigurations.example.config.system.build.toplevel.drvPath}
+      '';
   };
 }

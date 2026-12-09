@@ -39,6 +39,18 @@ in {
       description = "The boxes that get an isolation check, `checks.<system>.box-<name>`.";
     };
 
+    proxy = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether the test host serves the boxes' routes through the Traefik
+        adapter (`bulkhead-traefik`) and checks every edge through the
+        proxy: the source reaches the target at its domain, the stranger box
+        does not. Off by default, because a fleet's own middlewares in front
+        of a route are not on the test host.
+      '';
+    };
+
     hostModules = lib.mkOption {
       type = lib.types.listOf lib.types.deferredModule;
       default = [];
@@ -86,7 +98,13 @@ in {
     testFor = name: let
       # An edge through the proxy reaches the target at its domain, which the
       # check host does not serve, so only direct edges bring their target.
-      targets = map (e: e.service) (lib.filter (e: services.${e.service}.runtime == "box" && e.via == "direct") services.${name}.reaches);
+      # An edge through the proxy reaches the target at its domain, which the
+      # test host serves only with `proxy` set.
+      targets = map (e: e.service) (lib.filter (e: services.${e.service}.runtime == "box" && (e.via == "direct" || (cfg.proxy && e.via == "proxy"))) services.${name}.reaches);
+      proxyEdges = lib.optionals cfg.proxy (map (e: {
+        inherit (e) service;
+        domain = services.${e.service}.domain.name;
+      }) (lib.filter (e: e.via == "proxy" && services.${e.service}.runtime == "box") services.${name}.reaches));
       present = lib.unique ([name stranger] ++ targets);
       ports = lib.genAttrs present (n: lib.attrValues services.${n}.ports);
       hostAddresses = lib.genAttrs present (n: (placementOf n).hostAddress);
@@ -99,7 +117,22 @@ in {
           lib,
           ...
         }: {
-          imports = cfg.hostModules ++ map (n: hostModulesOf.${n}) present;
+          imports =
+            cfg.hostModules
+            # Plain HTTP on :80, and every route shut to every client but
+            # loopback, so only a route's gates admit a box.
+            ++ lib.optional cfg.proxy {
+              imports = [hostModulesOf.bulkhead-traefik];
+              bulkhead.traefik = {
+                entryPoints = ["web"];
+                tls = null;
+                allowList = _: ["127.0.0.1/32"];
+              };
+              # The port the host's firewall opens for its proxy, as a
+              # proxy's own configuration does.
+              networking.firewall.allowedTCPPorts = [80];
+            }
+            ++ map (n: hostModulesOf.${n}) present;
 
           # A test has no key to decrypt with, so each credential is a plain
           # file at its path, with the owner the backend would give it.
@@ -181,6 +214,7 @@ in {
           boxes = json.loads(${builtins.toJSON (builtins.toJSON nodes.host.bulkhead.boxes)})
           ports = json.loads(${builtins.toJSON (builtins.toJSON ports)})
           host_addresses = json.loads(${builtins.toJSON (builtins.toJSON hostAddresses)})
+          proxy_edges = json.loads(${builtins.toJSON (builtins.toJSON proxyEdges)})
           allowed = {
               "nixos": set(${builtins.toJSON (map lib.toLower keptCapabilities)}),
               "pod": set(${builtins.toJSON (map lib.toLower podCapabilities)}),
@@ -421,6 +455,25 @@ in {
                           f"stranger -> {name}:{port}"
               for edge in me["reaches"]:
                   assert connects(run_in(box), edge["address"], edge["port"]), edge
+
+          def through_proxy(name, domain):
+              # The status line of a request for the domain at the proxy on the
+              # box's host, as the box sends it.
+              request = f"printf 'GET / HTTP/1.0\\r\\nHost: {domain}\\r\\n\\r\\n' | ${nc} -w 5 {host_addresses[name]} 80 2>&1"
+              return host.execute(f"{run_in(name)} {'/bin/sh' if is_pod(name) else '/run/current-system/sw/bin/sh'} -c {shlex.quote(request)}")[1].split("\n", 1)[0]
+
+          for edge in proxy_edges:
+              with subtest(f"the proxy admits {box} to {edge['service']} and refuses the stranger"):
+                  host.wait_until_succeeds(f"runuser -u traefik -- ${nc} -z -w 3 {boxes[edge['service']]['address']} {ports[edge['service']][0]}", timeout=900)
+                  status = ""
+                  for _ in range(30):
+                      status = through_proxy(box, edge["domain"])
+                      if " 200 " in status:
+                          break
+                      host.sleep(1)
+                  assert " 200 " in status, f"{box} -> {edge['domain']} through the proxy: {status!r}"
+                  status = through_proxy("box-check-stranger", edge["domain"])
+                  assert " 403 " in status, f"stranger -> {edge['domain']} through the proxy: {status!r}"
 
           with subtest("a box cannot send under another box's address"):
               # The stranger takes this box's address and opens a connection
