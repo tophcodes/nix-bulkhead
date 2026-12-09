@@ -20,7 +20,7 @@ A service SHALL run as a NixOS container, declared under `flake.boxes`, when its
 - **THEN** every NixOS container on that host runs the packages of the new lock after the next deploy
 
 ### Requirement: Pod images come from the store
-Every image of a pod SHALL reach its host through the system closure, as a `dockerTools.pullImage` pinned by digest or as an image the fleet builds with Nix. Podman SHALL pull no image at runtime.
+Every image of a pod SHALL reach its host through the system closure, as a `dockerTools.pullImage` pinned by digest or as an image built with Nix. Podman SHALL pull no image at runtime.
 
 #### Scenario: A pod starts
 - **WHEN** a pod's container unit starts on its host
@@ -48,7 +48,7 @@ A box SHALL run its own database server and cache, with the database's major ver
 - **THEN** each runs its own PostgreSQL container or unit inside its own box
 
 ### Requirement: A box has its own data directory
-A box's `data` SHALL be a host directory that the host creates owned by the box's root, bound into the box, and backed up by the host. The box SHALL create everything below it under its own IDs.
+A box's `data` SHALL be a host directory that the host creates owned by the box's root and binds into the box. The runtime SHALL hand it to `bulkhead.boxHostModule`, where the importing flake backs it up. The box SHALL create everything below it under its own IDs.
 
 #### Scenario: A box starts for the first time
 - **WHEN** a box with `data = "/var/lib/foo"` starts on a host without that directory
@@ -72,33 +72,37 @@ A service SHALL list every service it connects to in `reaches`, with the target 
 - **WHEN** a box declares an edge to another box on the same host
 - **THEN** the host admits the source box's address to the target box's port and refuses every other box
 
-### Requirement: The proxy carries an edge to a Nomad target
-While the target of an edge runs on Nomad, a box SHALL reach it at the target's domain on port 443, and the proxy SHALL admit the box through a gate of the target's own.
+### Requirement: The proxy carries an edge to a service of a proxied runtime
+When the target of an edge runs on a runtime listed in `bulkhead.proxiedRuntimes`, a box SHALL reach it at the target's domain on port 443, and the proxy SHALL admit the box through a gate of the target's own (`bulkhead.gates`). An edge to a target of any other runtime outside a box SHALL fail the evaluation.
 
-#### Scenario: An edge to a Nomad target
-- **WHEN** a box reaches a service that still runs on Nomad
+#### Scenario: An edge to a scheduler's job
+- **WHEN** `bulkhead.proxiedRuntimes` lists `nomad` and a box reaches a service with `runtime = "nomad"`
 - **THEN** the box connects to the target's domain on port 443 and the proxy carries the edge
 
 ### Requirement: An edge to another host goes through a door
-For an edge from a box to a service on another host, the target host's proxy SHALL keep one entry point on a port of its own that serves the target's domain and admits only the source host's declared tailnet address. The source host SHALL send that box's connections to the target host's port 443 to that entry point. Evaluation SHALL fail when either host declares no `cluster.addresses.tailnet` or the target has no domain.
+For an edge from a box to a service on another host, the target host's proxy SHALL keep one entry point on a port of its own that serves the target's domain and admits only the source host's declared tailnet address. The source host SHALL send that box's connections to the target host's port 443 to that entry point. Evaluation SHALL fail when either host declares no `bulkhead.addresses.tailnet` or the target has no domain. An edge declared `via = "lan"` SHALL instead go to the target's `lan` address, at the number there that leads to the edge's port, and the source host SHALL admit the box to that address and port only. Evaluation SHALL fail when such an edge stays on one host or the target forwards no `lan` port to the edge's port.
 
-#### Scenario: A box on host-a reaches a service on host-b
-- **WHEN** a box on host-a declares an edge to a service on host-b
-- **THEN** host-b's proxy serves that service's domain on a dedicated port to host-a's tailnet address only
+#### Scenario: A box on one host reaches a service on another
+- **WHEN** a box on host `a` declares an edge to a service on host `b`
+- **THEN** `b`'s proxy serves that service's domain on a dedicated port to `a`'s tailnet address only
+
+#### Scenario: A worker dials its coordinator over the LAN
+- **WHEN** a box on host `a` declares an edge `via = "lan"` to port `server` of a service on host `b` whose `lan` forwards 8266 to `server`
+- **THEN** `a` admits the box to `b`'s `lan` address on port 8266 and drops its connections to every other private address
 
 ### Requirement: An edge through the proxy to a box on the same host passes the target's gates
 A box SHALL be able to declare that an edge goes to the target's domain through the proxy. For such an edge to a box on the same host, the box SHALL reach the target's domain on port 443 of its host, and the target's routers SHALL admit the source box's address through gates of the target's own. Evaluation SHALL fail when the target has no domain.
 
-#### Scenario: A box on host-a calls Pocket ID
-- **WHEN** a box on host-a declares an edge through the proxy to `pocket-id`
-- **THEN** the box connects to `https://id.example.org`, and host-a's proxy serves it over TLS with the certificate for that name, without a connection leaving host-a
+#### Scenario: A box calls the identity provider
+- **WHEN** a box declares an edge through the proxy to the identity provider at `id.example.org` on the same host
+- **THEN** the box connects to `https://id.example.org`, and the host's proxy serves it over TLS with the certificate for that name, without a connection leaving the host
 
 #### Scenario: A box without the edge
-- **WHEN** a box on host-a without that edge connects to `id.example.org` at host-a's proxy
+- **WHEN** a box without that edge connects to `id.example.org` at its host's proxy
 - **THEN** the target's gate refuses it
 
 #### Scenario: The WAN uplink is down
-- **WHEN** host-a cannot reach the internet and a box on host-a calls Pocket ID along such an edge
+- **WHEN** the host cannot reach the internet and a box calls the identity provider along such an edge
 - **THEN** the call completes
 
 ### Requirement: A box resolves the domain of an edge through the proxy to its host
@@ -115,26 +119,53 @@ An edge between two boxes on one host that does not go through the proxy SHALL s
 - **WHEN** a box declares an edge to another box on the same host without going through the proxy
 - **THEN** the box connects to the target box's address and port, as before
 
-### Requirement: Every host declares its tailnet address
-Every host that ends an edge SHALL declare its tailnet address in `cluster.addresses.tailnet`, and an alert SHALL fire when Tailscale reports a different address.
+### Requirement: Every host that ends a door declares its tailnet address
+Every host at either end of an edge between hosts SHALL declare its tailnet address in `bulkhead.addresses.tailnet`.
 
-#### Scenario: The tailnet address changes
-- **WHEN** Tailscale gives host-a an address other than the declared one
-- **THEN** the `TailnetAddressDrift` alert fires
+#### Scenario: The source host declares no address
+- **WHEN** a box on a host without `bulkhead.addresses.tailnet` declares an edge to a service on another host
+- **THEN** evaluation fails naming the host and the edge
 
 ### Requirement: A box reaches what an internet client reaches
-A box's host SHALL admit the box to the host's resolver, to the proxy, to public addresses and to its declared edges, and SHALL refuse it every other private address. The proxy's internal and tailnet gates SHALL refuse a box address.
+A box's host SHALL admit the box to the host's resolver, to the proxy, to public addresses and to its declared edges, and SHALL refuse it every other private address. A box that declares `segments` SHALL in addition reach over its link on each segment what that segment lets it reach. The proxy SHALL treat a box address as it treats a client from the internet, except where a gate in `bulkhead.gates` admits it.
 
 #### Scenario: A box dials a LAN device
-- **WHEN** a box opens a connection to a private LAN address it declares no edge to
+- **WHEN** a box opens a connection to a private LAN address it declares no edge to, outside the subnet of every segment it declares
 - **THEN** the host drops the connection
 
+### Requirement: A box joins a LAN segment through its host's bridge
+A box whose protocol finds its peers by multicast, such as SSDP or mDNS, SHALL be able to declare `segments`: per bridge its host keeps on a LAN segment, a static IPv4 address with prefix length. The host SHALL attach one more link of the box to that bridge and SHALL give it a MAC derived from the box's and the bridge's names. A segment that names a `gateway` is routed: the box SHALL reach the house network (`bulkhead.houseNetwork`) through that router over the link, while its links to other boxes stay on its own link to the host. Without a `gateway` the box reaches the segment's subnet only. On that link the host's bridge SHALL pass from the box only frames with that MAC and that address, to what the segment lets it reach, multicast and broadcast; to the box only frames from what the segment lets it reach; ARP; and nothing else. The host SHALL drop unicast from a box's segment address on any of its interfaces, and SHALL drop unicast from itself to that address. Evaluation SHALL fail when the host keeps no bridge of the declared name, or when a box routes the house network through more than one segment.
+
+#### Scenario: A media server finds the speakers on a segment
+- **WHEN** a box declares `segments.vlan30` and a speaker on that segment answers an SSDP search
+- **THEN** the box receives the answer and connects to the speaker's address
+
+#### Scenario: A box reaches past its segment
+- **WHEN** a box sends over its segment link to an address outside the segment's subnet
+- **THEN** the host's bridge drops the frame
+
+#### Scenario: A box changes its address on the segment
+- **WHEN** a box sends on its segment link with another IPv4 address or MAC than the host gave it
+- **THEN** the host's bridge drops the frame
+
+#### Scenario: A box calls its host's proxy over the segment
+- **WHEN** a box opens a connection to its host's address on the segment
+- **THEN** the host's bridge drops it, and the box reaches the proxy over its own link only
+
+#### Scenario: A routed box calls its host through the router
+- **WHEN** a box on a routed segment opens a connection to its host's address on another VLAN
+- **THEN** the host drops it on arrival
+
 ### Requirement: Devices reach a box through a declared LAN port
-A device that cannot go through the proxy SHALL reach a box through a LAN address the service declares in `lan`. The host SHALL forward each declared LAN port to a port in the box's `ports`, which is 1024 or above, and SHALL drop connections to it that arrive on any other interface.
+A device that cannot go through the proxy SHALL reach a box through a LAN address the service declares in `lan`. The host SHALL forward each declared LAN port to a port in the box's `ports` and SHALL drop connections to it that arrive on any other interface. A box port is 1024 or above, except in a pod that declares `lowPorts`: the host lowers the first unprivileged port to 0 in that pod's network namespace only, for a protocol whose clients dial a fixed port below 1024, such as SMTP and IMAP.
 
 #### Scenario: A LAN port names an unknown box port
 - **WHEN** a service forwards a `lan` port to a port its `ports` does not list
 - **THEN** evaluation fails
+
+#### Scenario: A pod binds a port below 1024
+- **WHEN** a pod declares `lowPorts` and a container in it binds port 25
+- **THEN** the bind succeeds, and processes on the host and in other boxes keep the kernel's default limit
 
 ### Requirement: A box owns its files under IDs of its own
 Every ID a box uses SHALL map to a host ID that only that box holds, for its root file system and its data. A box SHALL keep its ID range for the life of its service.
@@ -144,7 +175,7 @@ Every ID a box uses SHALL map to a host ID that only that box holds, for its roo
 - **THEN** the file is owned by an unprivileged host ID that no host account holds
 
 ### Requirement: A box without a user namespace states why
-Only a pod MAY run without a user namespace, and only by declaring `hostIds` with a UID and GID other than 0 and a `reason`, for data the box cannot own under its own IDs such as the NAS's NFS shares. A NixOS container SHALL always have a user namespace. A box that only reads a share SHALL mount it read-only and keep its user namespace.
+Only a pod MAY run without a user namespace, and only by declaring `hostIds` with a UID and GID other than 0 and a `reason`, for data the box cannot own under its own IDs such as a NAS's NFS shares. A NixOS container SHALL always have a user namespace. A box that only reads a share SHALL mount it read-only and keep its user namespace.
 
 #### Scenario: hostIds without a reason
 - **WHEN** a pod declares `hostIds` with no `reason`
@@ -189,20 +220,20 @@ Each box SHALL run in the slice of its declared `tier`: `critical` (CPU and I/O 
 - **WHEN** a `bulk` box and a `critical` box both want all CPU
 - **THEN** the `critical` box gets 100 times the CPU weight of the `bulk` box
 
-### Requirement: Box secrets are agenix files handed in read-only
-The host SHALL decrypt each of a box's `credentials` from its agenix file and hand it into the box read-only: to a NixOS container as a systemd credential a unit reads after naming it in `LoadCredential`, and to every container of a pod at `/run/secrets/<id>`, owned by the declared UID in the box.
+### Requirement: Box secrets are encrypted files handed in read-only
+The runtime SHALL list each of a box's `credentials` in `bulkhead.secrets`, where the importing flake's secret backend decrypts it, and SHALL hand the decrypted file into the box read-only: to a NixOS container as a systemd credential a unit reads after naming it in `LoadCredential`, and to every container of a pod at `/run/secrets/<id>`, owned by the declared UID in the box.
 
 #### Scenario: A unit reads a credential
 - **WHEN** a unit in a NixOS container names `LoadCredential=db_password`
 - **THEN** it reads the decrypted value from its credentials directory and cannot write it
 
 ### Requirement: Every box is checked for isolation
-Every service with runtime `box` SHALL have a NixOS VM test `checks.<system>.box-<service>` that runs the box beside the boxes it reaches and a box without edges, and fails when one of the isolation requirements above does not hold. `just check-boxes` SHALL build every such check.
+Every box listed in `bulkhead.checks.boxes`, by default every service with runtime `box`, SHALL have a NixOS VM test `checks.<system>.box-<service>` that runs the box beside the boxes it reaches and a box without edges, and fails when one of the isolation requirements above does not hold.
 
 #### Scenario: A box gains a foreign file owner
 - **WHEN** a file in a box is owned by a host ID outside the box's range
 - **THEN** `checks.x86_64-linux.box-<service>` fails
 
 #### Scenario: All boxes are checked
-- **WHEN** an operator runs `just check-boxes`
+- **WHEN** an operator runs `nix flake check`
 - **THEN** Nix builds every `box-*` check
