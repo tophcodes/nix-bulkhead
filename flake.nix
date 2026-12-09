@@ -16,12 +16,16 @@
   # under nix/ belong to this repository alone: its tooling, the fixtures and
   # the example host its checks evaluate.
   outputs = inputs @ {flake-parts, ...}:
-    flake-parts.lib.mkFlake {inherit inputs;} {
+    flake-parts.lib.mkFlake {inherit inputs;} (let
+      default = inputs.import-tree ./modules;
+    in {
       imports = [
         inputs.flake-parts.flakeModules.flakeModules
+        inputs.flake-parts.flakeModules.modules
+        default
         (inputs.import-tree ./nix)
       ];
 
-      flake.flakeModules.default = inputs.import-tree ./modules;
-    };
+      flake.flakeModules = {inherit default;};
+    });
 }

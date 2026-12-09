@@ -1,117 +1,22 @@
-# Isolation checks for every box (ADR-038), one NixOS VM test per box:
+# Isolation checks for every box of the importing flake, one NixOS VM test
+# per box:
 #
 #     nix build .#checks.x86_64-linux.box-<service>
 #
 # A test host runs the box, the boxes it reaches and a stranger box with no
-# edges, then reads the state the running box is in. The fixtures below give
-# the checks a box to run against while no service runs in one, and pin the
-# wrapper's behaviour for a box with data, an edge and a confined unit, and
-# for a pod with data, an edge and a credential.
+# edges, then reads the state the running box is in.
 {
   config,
-  inputs,
   lib,
   ...
 }: let
-  inherit (config.flake.lib) mkBoxedService mkBoxedPod boxPlacementOf boxRefusedSystemCalls boxKeptCapabilities boxPodCapabilities;
+  inherit (config.bulkhead.lib) placementOf refusedSystemCalls keptCapabilities podCapabilities;
   inherit (config.flake) services;
+  hostModulesOf = config.flake.modules.nixos;
+  cfg = config.bulkhead.checks;
+  stranger = "box-check-stranger";
 
-  # nginx on 8080, the smallest unit a check can confine, score and connect to.
-  fixture = {
-    name,
-    data ? null,
-    reaches ? [],
-    segments ? {},
-  }:
-    mkBoxedService {
-      inherit name data reaches segments;
-      ports.http = 8080;
-      apps = ["nginx"];
-      box = {ports, ...}: {
-        system.stateVersion = "26.05";
-        services.nginx = {
-          enable = true;
-          virtualHosts.default = {
-            default = true;
-            listen = [
-              {
-                addr = "0.0.0.0";
-                port = ports.http;
-              }
-            ];
-            locations."/".return = "200 ${name}";
-          };
-        };
-      };
-    };
-
-  fixtures = {
-    box-check-a = fixture {
-      name = "box-check-a";
-      data = "/var/lib/box-check-a";
-    };
-    box-check-b = fixture {
-      name = "box-check-b";
-      # The test host's bridge `lanseg`, which it keeps for the LAN checks.
-      # Routed through the LAN peer the test script puts at 10.77.0.2.
-      segments.lanseg = {
-        address = "10.77.0.10/24";
-        gateway = "10.77.0.2";
-      };
-      reaches = [
-        {
-          service = "box-check-a";
-          port = "http";
-        }
-      ];
-    };
-    # Declares no edge, so every port it tries must be refused.
-    box-check-stranger = mkBoxedService {
-      name = "box-check-stranger";
-      box.system.stateVersion = "26.05";
-    };
-    # busybox httpd on 8080 as a user other than root, the smallest image a
-    # check can connect to.
-    box-check-pod = mkBoxedPod {
-      name = "box-check-pod";
-      ports.http = 8080;
-      segments.lanseg.address = "10.77.0.11/24";
-      data = "/var/lib/box-check-pod";
-      # The test host writes a plain file where agenix would decrypt one, so
-      # nothing reads this path.
-      credentials.token = {
-        file = /dev/null;
-        uid = 1000;
-      };
-      reaches = [
-        {
-          service = "box-check-a";
-          port = "http";
-        }
-      ];
-      containers = {pkgs, ...}: {
-        web = {
-          imageStream = pkgs.dockerTools.streamLayeredImage {
-            name = "box-check-pod";
-            tag = "latest";
-            contents = [pkgs.busybox];
-            extraCommands = "mkdir -p srv && echo box-check-pod > srv/index.html";
-            config.Cmd = ["httpd" "-f" "-p" "8080" "-h" "/srv"];
-          };
-          user = "1000:1000";
-          volumes = ["/var/lib/box-check-pod:/data"];
-        };
-      };
-    };
-  };
-
-  # The fixtures are checked through box-check-b and box-check-pod, which run
-  # the others alongside them.
-  checked =
-    lib.filter (n: lib.elem n ["box-check-b" "box-check-pod"] || !(lib.hasPrefix "box-check-" n))
-    (lib.attrNames (lib.filterAttrs (_: svc: svc.runtime == "box") services));
-
-  # x86_64 numbers, the only system the fleet runs.
+  # x86_64 numbers, the only system the checks run on.
   syscallNumbers = {
     add_key = 248;
     request_key = 249;
@@ -126,17 +31,36 @@
     io_uring_register = 427;
   };
 in {
-  flake.services = lib.mapAttrs (_: f: f.service) fixtures;
-  flake.modules.nixos = lib.mapAttrs (_: f: f.nixos) fixtures;
+  options.bulkhead.checks = {
+    boxes = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = lib.filter (n: n != stranger) (lib.attrNames (lib.filterAttrs (_: svc: svc.runtime == "box") services));
+      defaultText = lib.literalExpression "every box but the stranger";
+      description = "The boxes that get an isolation check, `checks.<system>.box-<name>`.";
+    };
 
-  perSystem = {pkgs, ...}: let
+    hostModules = lib.mkOption {
+      type = lib.types.listOf lib.types.deferredModule;
+      default = [];
+      description = ''
+        Modules the test host imports next to the boxes: declarations of the
+        options a box's own host module (`nixos`) sets beyond bulkhead's, so
+        the test host evaluates without the rest of the fleet.
+      '';
+    };
+  };
+
+  # Declares no edge, so every port it tries must be refused.
+  config.flake.boxes.${stranger}.box.system.stateVersion = "26.05";
+
+  config.perSystem = {pkgs, ...}: let
     # Each refused call, made with no arguments. Outside a box most of them
     # fail with EFAULT, EINVAL or ENOSYS; in a NixOS box every one must fail
     # with EPERM, nspawn's answer, and in a pod with EPERM or ENOSYS, podman's.
     syscallProbe = pkgs.writeText "box-syscall-probe.py" ''
       import ctypes, json
       libc = ctypes.CDLL(None, use_errno=True)
-      calls = json.loads('${builtins.toJSON (lib.genAttrs boxRefusedSystemCalls (call: syscallNumbers.${call}))}')
+      calls = json.loads('${builtins.toJSON (lib.genAttrs refusedSystemCalls (call: syscallNumbers.${call}))}')
       out = {}
       for name, number in calls.items():
           ctypes.set_errno(0)
@@ -163,9 +87,9 @@ in {
       # An edge through the proxy reaches the target at its domain, which the
       # check host does not serve, so only direct edges bring their target.
       targets = map (e: e.service) (lib.filter (e: services.${e.service}.runtime == "box" && e.via == "direct") services.${name}.reaches);
-      present = lib.unique ([name "box-check-stranger"] ++ targets);
+      present = lib.unique ([name stranger] ++ targets);
       ports = lib.genAttrs present (n: lib.attrValues services.${n}.ports);
-      hostAddresses = lib.genAttrs present (n: (boxPlacementOf n).hostAddress);
+      hostAddresses = lib.genAttrs present (n: (placementOf n).hostAddress);
     in
       pkgs.testers.runNixOSTest {
         name = "box-${name}";
@@ -175,62 +99,38 @@ in {
           lib,
           ...
         }: {
-          imports =
-            [
-              ../nixos/placement.nix
-              ../nixos/vars.nix
-              # Declares age.secrets without agenix: a test has no key to
-              # decrypt with, so each credential is a plain file at the path
-              # agenix would use, with the owner agenix would give it.
-              {
-                options.age.secrets = lib.mkOption {
-                  default = {};
-                  type = lib.types.attrsOf (lib.types.submodule ({name, ...}: {
-                    freeformType = lib.types.attrsOf lib.types.anything;
-                    options.rekeyFile = lib.mkOption {type = lib.types.path;};
-                    options.path = lib.mkOption {
-                      type = lib.types.str;
-                      default = "/run/agenix/${name}";
-                    };
-                  }));
-                };
-              }
-              # The fleet's own route options, which this host only collects.
-              {
-                options.services.traefik.routes = lib.mkOption {
-                  type = lib.types.attrsOf lib.types.anything;
-                  default = {};
-                };
-                options.services.traefik.boxGates = lib.mkOption {
-                  type = lib.types.attrsOf lib.types.anything;
-                  default = {};
-                };
-              }
-            ]
-            ++ map (n: inputs.self.modules.nixos.${n}) present;
+          imports = cfg.hostModules ++ map (n: hostModulesOf.${n}) present;
+
+          # A test has no key to decrypt with, so each credential is a plain
+          # file at its path, with the owner the backend would give it.
+          bulkhead.secretPath = n: "/run/box-secrets/${n}";
 
           # Every credential holds the same value, unless it states its own
           # `test` value. It is shaped as an email address, which a service
           # that validates a login identifier at start accepts, and is a valid
           # password or token as well.
           systemd.tmpfiles.rules = let
-            tests = lib.concatMapAttrs (_: b: b.testCredentials) config.cluster.boxes;
+            tests = lib.concatMapAttrs (_: b: b.testCredentials) config.bulkhead.boxes;
+            orRoot = v:
+              if v == null
+              then "root"
+              else v;
           in
-            lib.mapAttrsToList (n: s: "f ${s.path} 0400 ${s.owner or "root"} ${s.group or "root"} - ${tests.${n} or "test-credential@example.org"}")
-            config.age.secrets
+            lib.mapAttrsToList (n: s: "f ${s.path} 0400 ${orRoot s.owner} ${orRoot s.group} - ${tests.${n} or "test-credential@example.org"}")
+            config.bulkhead.secrets
             # nixos-containers binds both into every box; a host with a
             # read-only store image has neither.
-            # The host directories a pod binds, such as the NAS's shares,
+            # The host directories a pod binds, such as a NAS's shares,
             # writable by every box.
-            ++ map (p: "d ${p} 0777 root root -") (lib.concatMap (b: b.mounts) (lib.attrValues config.cluster.boxes))
+            ++ map (p: "d ${p} 0777 root root -") (lib.concatMap (b: b.mounts) (lib.attrValues config.bulkhead.boxes))
             # The devices a pod is handed, as /dev/null under their names.
-            ++ map (p: "c ${p} 0666 root root - 1:3") (lib.concatMap (b: b.devices) (lib.attrValues config.cluster.boxes))
+            ++ map (p: "c ${p} 0666 root root - 1:3") (lib.concatMap (b: b.devices) (lib.attrValues config.bulkhead.boxes))
             ++ [
               "d /nix/var/nix/db 0755 root root -"
               "d /nix/var/nix/daemon-socket 0755 root root -"
             ];
 
-          cluster.boxTest = true;
+          bulkhead.testHost = true;
 
           # The bridge of each LAN segment a box joins. The test script gives
           # the host an address there and puts a LAN peer next to the box.
@@ -241,13 +141,14 @@ in {
                 Name = s.bridge;
               };
             })
-          (lib.concatMap (b: b.segments) (lib.attrValues config.cluster.boxes)));
+          (lib.concatMap (b: b.segments) (lib.attrValues config.bulkhead.boxes)));
 
           # The user the firewall admits as the proxy.
           services.traefik = {
             enable = true;
             staticConfigOptions.entryPoints.web.address = ":80";
           };
+          bulkhead.proxy.user = "traefik";
 
           # The resolver port every box must reach and a port none may, both
           # open in the firewall a test host runs by default.
@@ -277,12 +178,12 @@ in {
           import json, re, shlex
 
           box = ${builtins.toJSON name}
-          boxes = json.loads(${builtins.toJSON (builtins.toJSON nodes.host.cluster.boxes)})
+          boxes = json.loads(${builtins.toJSON (builtins.toJSON nodes.host.bulkhead.boxes)})
           ports = json.loads(${builtins.toJSON (builtins.toJSON ports)})
           host_addresses = json.loads(${builtins.toJSON (builtins.toJSON hostAddresses)})
           allowed = {
-              "nixos": set(${builtins.toJSON (map lib.toLower boxKeptCapabilities)}),
-              "pod": set(${builtins.toJSON (map lib.toLower boxPodCapabilities)}),
+              "nixos": set(${builtins.toJSON (map lib.toLower keptCapabilities)}),
+              "pod": set(${builtins.toJSON (map lib.toLower podCapabilities)}),
           }
           # EPERM from nspawn's filter; podman's answers EPERM or ENOSYS.
           refused = {"nixos": {1}, "pod": {1, 38}}
@@ -610,19 +511,19 @@ in {
       };
     # Every edge through the proxy to a box on the same host, read from the
     # host configurations that run both ends: the target's gates admit the
-    # source, the target's routes name those gates, and the source resolves
-    # the target's domain to its host on the box's link.
+    # source, and the source resolves the target's domain to its host on the
+    # box's link. How the proxy enforces the gates is the importing flake's
+    # to check.
     proxyEdgeFailures = lib.concatLists (lib.mapAttrsToList (host: nixos: let
       cfg = nixos.config;
-      here = cfg.cluster.boxes or {};
+      here = cfg.bulkhead.boxes or {};
     in
       lib.concatMap (source:
         lib.concatMap (edge: let
           target = edge.service;
           domain = services.${target}.domain.name;
-          from = boxPlacementOf source;
+          from = placementOf source;
           pin = "${domain}:${from.hostAddress}";
-          routes = lib.filterAttrs (r: _: r == target || lib.hasPrefix "${target}-" r) cfg.services.traefik.routes;
           pinned =
             if here.${source}.kind == "pod"
             then
@@ -630,17 +531,15 @@ in {
               here.${source}.containers
             else lib.elem domain (cfg.containers.${from.machine}.config.networking.hosts.${from.hostAddress} or []);
         in
-          lib.optional (!(lib.elem from.localAddress (cfg.services.traefik.boxGates.${target} or [])))
+          lib.optional (!(lib.elem from.localAddress (cfg.bulkhead.gates.${target} or [])))
           "${host}: the gates of ${target} do not admit ${source}"
-          ++ lib.mapAttrsToList (r: _: "${host}: route ${r} of ${target} names no gate of ${target}")
-          (lib.filterAttrs (_: route: !(lib.any (lib.hasSuffix "-to-${target}@file") route.middlewares)) routes)
           ++ lib.optional (!pinned) "${host}: ${source} does not resolve ${domain} to ${from.hostAddress}")
         (lib.filter (e: e.via == "proxy" && here ? ${e.service}) services.${source}.reaches))
       (lib.attrNames here))
     config.flake.nixosConfigurations);
   in {
     checks =
-      lib.listToAttrs (map (n: lib.nameValuePair "box-${n}" (testFor n)) checked)
+      lib.listToAttrs (map (n: lib.nameValuePair "box-${n}" (testFor n)) cfg.boxes)
       // {
         box-proxy-edges = pkgs.runCommand "box-proxy-edges" {} (
           if proxyEdgeFailures == []
