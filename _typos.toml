@@ -1,0 +1,4 @@
+[default.extend-words]
+# nspawn, the systemd-nspawn container manager.
+nspawn = "nspawn"
+# The fleet host the framework comes from, named in comments until they are generalised.
