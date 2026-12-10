@@ -79,7 +79,7 @@ When the target of an edge runs on a runtime listed in `bulkhead.proxiedRuntimes
 - **WHEN** `bulkhead.proxiedRuntimes` lists `nomad` and a box reaches a service with `runtime = "nomad"`
 - **THEN** the box connects to the target's domain on port 443 and the proxy carries the edge
 
-### Requirement: An edge to another host goes through a door
+### Requirement: An edge to another host goes through a cross-host entry point
 For an edge from a box to a service on another host, the target host's proxy SHALL keep one entry point on a port of its own that serves the target's domain and admits only the source host's declared tailnet address. The source host SHALL send that box's connections to the target host's port 443 to that entry point. Evaluation SHALL fail when either host declares no `bulkhead.addresses.tailnet` or the target has no domain. An edge declared `via = "lan"` SHALL instead go to the target's `lan` address, at the number there that leads to the edge's port, and the source host SHALL admit the box to that address and port only. Evaluation SHALL fail when such an edge stays on one host or the target forwards no `lan` port to the edge's port.
 
 #### Scenario: A box on one host reaches a service on another
@@ -119,7 +119,7 @@ An edge between two boxes on one host that does not go through the proxy SHALL s
 - **WHEN** a box declares an edge to another box on the same host without going through the proxy
 - **THEN** the box connects to the target box's address and port, as before
 
-### Requirement: Every host that ends a door declares its tailnet address
+### Requirement: Every host at either end of an edge between hosts declares its tailnet address
 Every host at either end of an edge between hosts SHALL declare its tailnet address in `bulkhead.addresses.tailnet`.
 
 #### Scenario: The source host declares no address
@@ -228,7 +228,7 @@ The runtime SHALL list each of a box's `credentials` in `bulkhead.secrets`, wher
 - **THEN** it reads the decrypted value from its credentials directory and cannot write it
 
 ### Requirement: The Traefik adapter enforces the gates
-A host that imports `bulkhead-traefik` SHALL serve every entry of `bulkhead.routes` as a Traefik router and service of the same name. A route for which `bulkhead.traefik.allowList` returns a list SHALL admit that list and the addresses in the route's gates, and refuse every other client. Each door SHALL be an entry point, router and allow list named after its edge.
+A host that imports `bulkhead-traefik` SHALL serve every entry of `bulkhead.routes` as a Traefik router and service of the same name. A route for which `bulkhead.traefik.allowList` returns a list SHALL admit that list and the addresses in the route's gates, and refuse every other client. Each cross-host entry point SHALL be an entry point, router and allow list named after its edge.
 
 #### Scenario: A box with an edge through the proxy
 - **WHEN** the allow list of a box's route leaves out the boxes' range, and another box on the host declares an edge to it through the proxy

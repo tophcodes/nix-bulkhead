@@ -197,7 +197,8 @@ in {
     # its `kind`:
     #
     # - `lan`: to the target's `lan` address on another host.
-    # - `door`: to another host, through a door of the target's proxy.
+    # - `crossHost`: to another host, through a cross-host entry point of the
+    #   target's proxy.
     # - `runtime`: through the proxy on this host, to a service outside a box.
     # - `proxy`: through the proxy on this host, to a box on this host.
     # - `direct`: to the address of a box on this host.
@@ -205,7 +206,7 @@ in {
       if edge.via == "lan"
       then "lan"
       else if final.edgeCrossesHosts source edge.service
-      then "door"
+      then "crossHost"
       else if config.flake.services.${edge.service}.runtime != "box"
       then "runtime"
       else edge.via;
@@ -236,36 +237,38 @@ in {
         else table // {${c.domain} = {inherit (c) service hosts;};}) {}
       claims;
 
-    # A host's declared tailnet address, which a door binds to and admits.
-    # Null when the host declares none.
+    # A host's declared tailnet address, which a cross-host entry point binds
+    # to and admits. Null when the host declares none.
     tailnetOf = host: config.flake.nixosConfigurations.${host}.config.bulkhead.addresses.tailnet;
 
-    # The port of the door the target's proxy keeps for one edge between
-    # hosts, derived from both names. The target's host asserts that no two
-    # doors share one.
-    doorPort = source: target:
+    # The port of the cross-host entry point for one edge between hosts,
+    # derived from both names. The target's host asserts that no two of its
+    # cross-host entry points share one.
+    crossHostPort = source: target:
       20000 + lib.mod (lib.fromHexString (builtins.substring 0 8 (builtins.hashString "sha256" "${source}->${target}"))) 10000;
 
-    # The doors the proxy on `host` keeps: one per edge from a box on another
-    # host to a service with a domain on this one.
-    doorsInto = host:
+    # The cross-host entry points the proxy on `host` keeps: one per edge from
+    # a box on another host to a service with a domain on this one. Each serves
+    # the target's domain on a port of its own, to the source host's tailnet
+    # address only.
+    crossHostEntryPointsInto = host:
       lib.concatLists (lib.mapAttrsToList (source: svc:
         lib.concatMap (edge: let
           target = config.flake.services.${edge.service};
         in
-          lib.optional (svc.runtime == "box" && edge.kind == "door" && target.hosts == [host]) {
+          lib.optional (svc.runtime == "box" && edge.kind == "crossHost" && target.hosts == [host]) {
             name = "edge-${source}-${edge.service}";
             inherit source;
             target = edge.service;
             domain =
               target.domain.name
-              or (throw "box '${source}' reaches '${edge.service}' on another host, which needs a domain for the door");
-            port = final.doorPort source edge.service;
+              or (throw "box '${source}' reaches '${edge.service}' on another host, which needs a domain for its cross-host entry point");
+            port = final.crossHostPort source edge.service;
             from = let
               address = final.tailnetOf (lib.head svc.hosts);
             in
               if address == null
-              then throw "host '${lib.head svc.hosts}' declares no bulkhead.addresses.tailnet, which the door for ${source} -> ${edge.service} admits"
+              then throw "host '${lib.head svc.hosts}' declares no bulkhead.addresses.tailnet, which the cross-host entry point for ${source} -> ${edge.service} admits"
               else address;
           })
         (final.edgesOf source))
@@ -364,8 +367,9 @@ in {
     #
     # - `address`, where the box answers;
     # - `reaches`, its direct edges to boxes on its host;
-    # - `doors`, its edges to another host: that host's tailnet address and
-    #   the port of the door its proxy keeps for the edge;
+    # - `crossHostEntryPoints`, its edges to another host: that host's
+    #   tailnet address and the port of the cross-host entry point its proxy
+    #   keeps for the edge;
     # - `lanEdges`, its edges over the LAN: the target's `lan` address and the
     #   port there;
     # - `segments`, its links on LAN segments (segmentsOf);
@@ -382,16 +386,16 @@ in {
           address = (final.placementOf edge.service).localAddress;
           port = edge.number;
         }) (final.edgesOfKind name ["direct"]);
-        doors = map (edge: let
+        crossHostEntryPoints = map (edge: let
           host = lib.head config.flake.services.${edge.service}.hosts;
           address = final.tailnetOf host;
         in {
           address =
             if address == null
-            then throw "box '${name}' reaches '${edge.service}' on '${host}', which declares no bulkhead.addresses.tailnet for the door"
+            then throw "box '${name}' reaches '${edge.service}' on '${host}', which declares no bulkhead.addresses.tailnet for the cross-host entry point"
             else address;
-          port = final.doorPort name edge.service;
-        }) (final.edgesOfKind name ["door"]);
+          port = final.crossHostPort name edge.service;
+        }) (final.edgesOfKind name ["crossHost"]);
         lanEdges = map (final.lanEndpoint name) (final.edgesOfKind name ["lan"]);
         segments = final.segmentsOf name declared.segments;
         lan = lib.optionals (declared.lan != null) (lib.mapAttrsToList (port: target: {
@@ -485,7 +489,8 @@ in {
           }
 
           # A service's `lan` address leads to its box, from the interface it
-          # names only. A box's port 443 at a door's host leads to the door.
+          # names only. A box's port 443 at the host of a cross-host entry
+          # point leads to that entry point.
           chain lan {
             type nat hook prerouting priority dstnat; policy accept;
             ${lib.concatStrings (lib.mapAttrsToList (_: b:
@@ -496,7 +501,7 @@ in {
           + lib.concatMapStrings (d: ''
             iifname "${b.veth}" ip saddr ${b.address} ip daddr ${d.address} tcp dport 443 dnat ip to ${d.address}:${toString d.port}
           '')
-          b.doors)
+          b.crossHostEntryPoints)
         boxes)}
           }
 
@@ -507,15 +512,16 @@ in {
             # Past this host a box reaches public addresses only. A private one,
             # on the LAN, the tailnet or another host, would see it under this
             # host's address and take it for an internal client. Boxes on this
-            # host are in `addresses` and keep their edges below. A door on
-            # another host admits one domain from this host's tailnet address.
+            # host are in `addresses` and keep their edges below. A cross-host
+            # entry point on another host admits one domain from this host's
+            # tailnet address.
             # An edge over the LAN reaches one port at another host's `lan`
             # address.
             ${lib.concatStrings (lib.mapAttrsToList (_: b:
           lib.concatMapStrings (d: ''
             iifname "${b.veth}" ip saddr ${b.address} ip daddr ${d.address} tcp dport ${toString d.port} accept
           '')
-          (b.doors ++ b.lanEdges))
+          (b.crossHostEntryPoints ++ b.lanEdges))
         boxes)}
             iifname "ve-*" ct state new ip daddr != @addresses ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } counter name private drop
             ip daddr != @addresses accept
@@ -594,15 +600,17 @@ in {
       key = "bulkhead.hostModule";
 
       # What the host tells the boxes about itself. The importing flake sets
-      # these, on every host that runs boxes or is the target of a door.
+      # these, on every host that runs boxes or keeps a cross-host entry
+      # point.
       options.bulkhead.addresses = {
         tailnet = lib.mkOption {
           type = lib.types.nullOr lib.types.str;
           default = null;
           example = "100.64.0.1";
           description = ''
-            This host's address in the tailnet. A door for an edge from a box
-            on another host binds to it, and admits that host's address.
+            This host's address in the tailnet. The proxy entry point for an
+            edge from a box on another host binds to it, and admits that
+            host's address.
           '';
         };
         lan = lib.mkOption {
@@ -1103,7 +1111,8 @@ in {
           else if svc.domain == null
           then throw "box '${name}' reaches '${target}' through a proxy, which needs a domain for it"
           # Through the proxy on this host, at the target's domain. On another
-          # host this host leads the domain to the door of the target's proxy.
+          # host this host leads the domain to the cross-host entry point of
+          # the target's proxy.
           else "${svc.domain.name}:443")
         svc.ports)
       services;
@@ -1264,9 +1273,10 @@ in {
     # The proxy routes each of `domain.routes` to the port it names.
     #
     # An edge to a service on another host goes to the target's domain at 443.
-    # This host leads the box's connection there over the tailnet to a door
-    # of the target host's proxy, which serves that one domain to this host's
-    # tailnet address (doorsInto). Both ends state their `hosts`.
+    # This host leads the box's connection there over the tailnet to a
+    # cross-host entry point of the target host's proxy, which serves that one
+    # domain to this host's tailnet address (crossHostEntryPointsInto). Both
+    # ends state their `hosts`.
     mkBoxedService = {
       name,
       box,

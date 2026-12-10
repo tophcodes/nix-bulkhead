@@ -56,8 +56,8 @@ importing `flake.modules.nixos.notes`.
 - **The fence.** An nftables table of its own admits the proxy and every
   declared edge, drops packets with a forged source at the box's veth, and
   keeps a box away from private addresses past its host. A box reaches
-  another host only through a door of that host's proxy, which serves one
-  domain to one tailnet address.
+  another host only through a cross-host entry point of that host's proxy,
+  which serves one domain to one tailnet address.
 - **LAN segments.** A box that discovers peers by multicast joins a VLAN
   bridge as a device of its own. A bridge-family table pins its MAC and IPv4
   address and limits it to its segment.
@@ -116,8 +116,8 @@ owner and mode. The host imports agenix and agenix-rekey next to it.
 - the allow list `bulkhead.traefik.allowList` returns for a route, widened by
   the route's gates: a list without the boxes' range admits exactly the boxes
   that declare an edge;
-- a door per edge from a box on another host: an entry point, a router and an
-  allow list for that host's tailnet address;
+- a cross-host entry point per edge from a box on another host: an entry
+  point, a router and an allow list for that host's tailnet address;
 - further middlewares from `bulkhead.traefik.middlewaresFor`, the hook for a
   fleet's own chains, such as a login in front of a route.
 
