@@ -21,16 +21,30 @@ flake.boxes.notes = {
   domain.name = "notes.example.org";
   ports.http = 8080;
   # notes opens connections to the search service's `http` port.
-  reaches = [{service = "search"; port = "http";}];
+  reaches = [
+    {
+      service = "search";
+      port = "http";
+    }
+  ];
   data = "/var/lib/notes";
   confine = ["nginx"];
 
-  box = {ports, edges, ...}: {
+  box = {
+    ports,
+    edges,
+    ...
+  }: {
     system.stateVersion = "26.05";
     services.nginx = {
       enable = true;
       virtualHosts.default = {
-        listen = [{addr = "0.0.0.0"; port = ports.http;}];
+        listen = [
+          {
+            addr = "0.0.0.0";
+            port = ports.http;
+          }
+        ];
         root = "/var/lib/notes/site";
         # edges.search.http is "<address>:<port>" of the search box.
         locations."/search/".proxyPass = "http://${edges.search.http}";

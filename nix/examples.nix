@@ -11,6 +11,63 @@
 }: let
   host = self.nixosConfigurations.example.config;
 in {
+  # The declaration README.md shows, word for word.
+  flake.boxes.notes = {
+    domain.name = "notes.example.org";
+    ports.http = 8080;
+    # notes opens connections to the search service's `http` port.
+    reaches = [
+      {
+        service = "search";
+        port = "http";
+      }
+    ];
+    data = "/var/lib/notes";
+    confine = ["nginx"];
+
+    box = {
+      ports,
+      edges,
+      ...
+    }: {
+      system.stateVersion = "26.05";
+      services.nginx = {
+        enable = true;
+        virtualHosts.default = {
+          listen = [
+            {
+              addr = "0.0.0.0";
+              port = ports.http;
+            }
+          ];
+          root = "/var/lib/notes/site";
+          # edges.search.http is "<address>:<port>" of the search box.
+          locations."/search/".proxyPass = "http://${edges.search.http}";
+        };
+      };
+    };
+  };
+
+  # The target of notes' edge, without a domain: only notes reaches it.
+  flake.boxes.search = {
+    ports.http = 8080;
+    box = {ports, ...}: {
+      system.stateVersion = "26.05";
+      services.nginx = {
+        enable = true;
+        virtualHosts.default = {
+          listen = [
+            {
+              addr = "0.0.0.0";
+              port = ports.http;
+            }
+          ];
+          locations."/".return = "200 search";
+        };
+      };
+    };
+  };
+
   flake.nixosConfigurations.example = inputs.nixpkgs.lib.nixosSystem {
     modules =
       map (n: self.modules.nixos.${n}) [
@@ -19,6 +76,8 @@ in {
         "box-check-pod"
         "box-check-hostids"
         "box-check-stranger"
+        "notes"
+        "search"
         "bulkhead-traefik"
         "bulkhead-agenix-rekey"
       ]
