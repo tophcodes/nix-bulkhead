@@ -1,6 +1,6 @@
-# What README.md shows of the example host: a table of where notes and
-# search run, and the lines of the host's generated nftables file that fence
-# them. `checks.<system>.example-output` fails when the README's block between
+# What README.md shows of the example host: a table of where postgres,
+# linkding and freshrss run, and the lines of the host's generated nftables
+# file that fence them. `checks.<system>.example-output` fails when the README's block between
 # the `example-output` markers differs from the fragment; `just
 # example-output` rewrites the block.
 {
@@ -11,7 +11,7 @@
 }: let
   lib' = config.bulkhead.lib;
   host = self.nixosConfigurations.example.config;
-  shown = ["notes" "search"];
+  shown = ["postgres" "linkding" "freshrss"];
   # Fails the evaluation when a shown service does not run on the host.
   boxes = lib.mapAttrs (name: _: lib'.fenceOf name) (lib.getAttrs shown host.bulkhead.boxes);
   rules = lib.head host.systemd.services.box-firewall.reloadTriggers;
@@ -19,7 +19,7 @@
   reachesOf = name:
     lib.concatMapStringsSep ", " (e:
       if e.kind == "direct"
-      then "${e.service}:${e.port} at ${(lib'.placementOf e.service).localAddress}:${toString e.number}"
+      then "${e.service}:${toString e.number}"
       else "${e.service}:${e.port} through ${e.kind}")
     (lib'.edgesOf name);
   orNone = s:
@@ -37,7 +37,7 @@
   table = ''
     | service | host | domain | box address | UID range | reaches |
     | --- | --- | --- | --- | --- | --- |
-    ${lib.concatStringsSep "\n" (lib.mapAttrsToList row boxes)}
+    ${lib.concatMapStringsSep "\n" (name: row name boxes.${name}) shown}
   '';
 
   readme = builtins.readFile ../README.md;

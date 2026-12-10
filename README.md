@@ -82,31 +82,35 @@ importing `flake.modules.nixos.notes`.
 
 ## What the example host gets
 
-`nixosConfigurations.example` runs `notes` and a `search` box next to the
-fixtures of this repository. The table and the excerpt of its nftables file
-below are generated from that host, and `just example-output` regenerates
-them.
+`nixosConfigurations.example` runs `linkding`, `freshrss` and the `postgres`
+box both reach next to the fixtures of this repository. Each app reaches the
+database, neither app reaches the other, and the database reaches neither.
+The table and the excerpt of its nftables file below are generated from that
+host, and `just example-output` regenerates them.
 
 <!-- example-output:begin -->
 | service | host | domain | box address | UID range | reaches |
 | --- | --- | --- | --- | --- | --- |
-| notes | example | notes.example.org | 10.250.91.154 | 745013248 to 745078783 | search:http at 10.250.11.226:8080 |
-| search | example | none | 10.250.11.226 | 569573376 to 569638911 | none |
+| postgres | example | none | 10.250.98.74 | 557907968 to 557973503 | none |
+| linkding | example | links.example.org | 10.250.213.58 | 589496320 to 589561855 | postgres:5432 |
+| freshrss | example | rss.example.org | 10.250.146.30 | 863895552 to 863961087 | postgres:5432 |
 
 ```nft
 table inet boxes {
   ...
   chain prerouting {
     ...
-    iifname "ve-notes" ip saddr != 10.250.91.154 counter name spoofed drop
-    iifname "ve-search" ip saddr != 10.250.11.226 counter name spoofed drop
+    iifname "ve-freshrss" ip saddr != 10.250.146.30 counter name spoofed drop
+    iifname "ve-linkding" ip saddr != 10.250.213.58 counter name spoofed drop
+    iifname "ve-postgres" ip saddr != 10.250.98.74 counter name spoofed drop
   }
   ...
   chain forward {
     ...
     iifname "ve-*" ct state new ip daddr != @addresses ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } counter name private drop
     ...
-    ip saddr 10.250.91.154 ip daddr 10.250.11.226 tcp dport 8080 accept
+    ip saddr 10.250.146.30 ip daddr 10.250.98.74 tcp dport 5432 accept
+    ip saddr 10.250.213.58 ip daddr 10.250.98.74 tcp dport 5432 accept
     drop
   }
   ...
