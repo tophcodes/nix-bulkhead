@@ -14,7 +14,8 @@
 
   # `flakeModules.default` carries everything another flake imports. The files
   # under nix/ belong to this repository alone: its tooling, the fixtures and
-  # the example host its checks evaluate.
+  # the example host its checks evaluate. examples/ holds service modules
+  # written as an importing flake writes its own; the example host runs them.
   outputs = inputs @ {flake-parts, ...}:
     flake-parts.lib.mkFlake {inherit inputs;} (let
       default = inputs.import-tree ./flake-module;
@@ -24,6 +25,7 @@
         inputs.flake-parts.flakeModules.modules
         default
         (inputs.import-tree ./nix)
+        (inputs.import-tree ./examples)
       ];
 
       flake.flakeModules = {inherit default;};

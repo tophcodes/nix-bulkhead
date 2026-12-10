@@ -1,7 +1,7 @@
-# A host that runs every fixture box behind both adapters. It has no hardware
-# behind it and is never activated: `nix flake check` evaluates it, so a
-# change that stops a box from evaluating, or trips one of the host's
-# assertions, fails here.
+# A host that runs every fixture box and the boxes of examples/shared-postgres
+# behind both adapters. It has no hardware behind it and is never activated:
+# `nix flake check` evaluates it, so a change that stops a box from
+# evaluating, or trips one of the host's assertions, fails here.
 {
   config,
   inputs,
@@ -11,154 +11,6 @@
 }: let
   host = self.nixosConfigurations.example.config;
 in {
-  # The declaration README.md shows, word for word.
-  flake.boxes.linkding = {
-    domain.name = "links.example.org";
-    ports.http = 9090;
-    # linkding opens connections to the postgres service's `postgres` port.
-    reaches = [
-      {
-        service = "postgres";
-        port = "postgres";
-      }
-    ];
-    data = "/var/lib/linkding";
-    user = "linkding";
-    confine = ["linkding" "linkding-setup" "linkding-background-tasks"];
-    # The encrypted database password. The example host decrypts no secrets,
-    # so the declaration names /dev/null.
-    credentials.db-password = /dev/null;
-
-    box = {
-      config,
-      ports,
-      edges,
-      ...
-    }: let
-      # edges.postgres.postgres is "<address>:<port>" of the postgres box.
-      postgres = lib.splitString ":" edges.postgres.postgres;
-    in {
-      system.stateVersion = "26.05";
-      services.linkding = {
-        enable = true;
-        address = "0.0.0.0";
-        port = ports.http;
-        database = {
-          type = "postgres";
-          host = lib.head postgres;
-          port = lib.toInt (lib.last postgres);
-        };
-        environmentFile = config.box.credentialFiles.linkding-env.path;
-        settings.LD_CSRF_TRUSTED_ORIGINS = "https://links.example.org";
-      };
-      # Writes the password into an environment file before the linkding
-      # units start.
-      box.credentialFiles.linkding-env = {
-        for = ["linkding-setup" "linkding" "linkding-background-tasks"];
-        env.LD_DB_PASSWORD = "db-password";
-      };
-    };
-  };
-
-  flake.boxes.freshrss = {
-    domain.name = "rss.example.org";
-    ports.http = 8080;
-    reaches = [
-      {
-        service = "postgres";
-        port = "postgres";
-      }
-    ];
-    data = "/var/lib/freshrss";
-    user = "freshrss";
-    confine = ["nginx" "phpfpm-freshrss"];
-    credentials = {
-      db-password = /dev/null;
-      admin-password = /dev/null;
-    };
-
-    box = {
-      ports,
-      edges,
-      ...
-    }: let
-      postgres = lib.splitString ":" edges.postgres.postgres;
-      credential = id: "/run/credentials/freshrss-config.service/${id}";
-    in {
-      system.stateVersion = "26.05";
-      services.freshrss = {
-        enable = true;
-        baseUrl = "https://rss.example.org";
-        passwordFile = credential "admin-password";
-        database = {
-          type = "pgsql";
-          host = lib.head postgres;
-          port = lib.toInt (lib.last postgres);
-          passFile = credential "db-password";
-        };
-      };
-      # freshrss-config is the unit that reads both passwords.
-      systemd.services.freshrss-config.serviceConfig.LoadCredential = ["db-password" "admin-password"];
-      services.nginx.virtualHosts.freshrss.listen = [
-        {
-          addr = "0.0.0.0";
-          port = ports.http;
-        }
-      ];
-    };
-  };
-
-  # The database linkding and freshrss share, without a domain. Each box on
-  # this host that reaches its `postgres` port gets a database and a user of
-  # its own name, a password from the credential of that name, and one
-  # pg_hba line that admits that user from that box's address only. The box
-  # module receives only its own edges, so these come from the flake's edges
-  # and placements.
-  flake.boxes.postgres = let
-    clients = lib.attrNames (lib.filterAttrs (_: lib.any (e: e.service == "postgres" && e.kind == "direct")) config.flake.serviceEdges);
-    addressOf = name: (config.bulkhead.lib.placementOf name).localAddress;
-  in {
-    ports.postgres = 5432;
-    data = "/var/lib/postgresql";
-    # The same encrypted file as the client's own `db-password`.
-    credentials = lib.genAttrs clients (_: /dev/null);
-
-    box = {ports, ...}: {
-      system.stateVersion = "26.05";
-      services.postgresql = {
-        enable = true;
-        # The module listens on localhost only; the clients connect to the
-        # box address.
-        settings.listen_addresses = lib.mkForce (addressOf "postgres");
-        settings.port = ports.postgres;
-        ensureDatabases = clients;
-        ensureUsers =
-          map (name: {
-            inherit name;
-            ensureDBOwnership = true;
-          })
-          clients;
-        authentication =
-          lib.concatMapStrings (name: ''
-            host ${name} ${name} ${addressOf name}/32 scram-sha-256
-          '')
-          clients;
-      };
-      # Sets each client's password from its credential on every start.
-      # psql reads the file itself, so the password stays out of argv.
-      systemd.services.postgresql-setup = {
-        serviceConfig.LoadCredential = clients;
-        script = lib.mkAfter (lib.concatMapStrings (name: ''
-            psql -v ON_ERROR_STOP=1 <<'EOF'
-            \set password `cat "$CREDENTIALS_DIRECTORY/${name}"`
-            ALTER ROLE "${name}" PASSWORD :'password';
-            EOF
-          '')
-          clients);
-      };
-    };
-  };
-
   flake.nixosConfigurations.example = inputs.nixpkgs.lib.nixosSystem {
     modules =
       map (n: self.modules.nixos.${n}) [
@@ -234,6 +86,10 @@ in {
       mode = "0400";
       path = "/run/agenix/box-box-check-pod-token";
     };
+    assert expect "linkding's database password in both boxes" (map (n: removeAttrs host.age.secrets.${n} ["path"]) ["box-linkding-db-password" "box-postgres-linkding"]) (lib.replicate 2 {
+      rekeyFile = ../examples/shared-postgres/secrets/linkding-db-password.age;
+      generator.script = "alnum";
+    });
     assert expect "the router of box-check-a" http.routers.box-check-a {
       service = "box-check-a";
       rule = "Host(`a.box-check.test`)";
