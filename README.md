@@ -4,17 +4,11 @@ Isolated containers for services on NixOS hosts. bulkhead separates every
 service from the host and from every other service, and checks that
 the isolation holds.
 
-Each service declares its box: a NixOS container or a set of podman
-containers. Either way the service gets an address of its own, a fixed range
-of 65536 user IDs and its own data directory. It runs with podman's default
-capability set and system call filter; a NixOS container adds the three
-capabilities that systemd and its own network need. The host admits connections to a box from its reverse proxy
-and from services that declare an edge to it, and drops the rest.
+Each service declares its box, a NixOS container or a set of podman
+containers, and the host derives everything else from that declaration.
 
 bulkhead comes from a private fleet of four NixOS hosts, where it runs 37
 services.
-
-![How a declaration becomes a box, and where the importing flake takes over](docs/architecture.svg)
 
 [docs/comparison.md](docs/comparison.md) sets bulkhead against
 docker-compose, Kubernetes, Nomad and the upstream NixOS container modules.
@@ -89,45 +83,16 @@ importing `flake.modules.nixos.notes`.
 ```
 
 bulkhead runs the boxes and their fence. It configures no reverse proxy and
-no secret backend. It writes what those need into options of its own, and
-the importing flake translates them for the tools it runs.
+no secret backend: it writes what those need into options of its own, and the
+importing flake translates them for the tools it runs. An importing flake can
+also add fields to `flake.services` and runtimes of its own. The
+`service-modules` specification in [`openspec/specs`](openspec/specs) lists
+these options and which side sets each.
 
-The `service-modules` specification lists these options and which side sets
-each.
-
-An importing flake adds its own fields to `flake.services` and its own
-runtimes to `runtime`; the `service-modules` specification shows how.
-
-## Adapters
-
-Two adapters translate those options for common tools. A host imports
-either, both or neither; without them the options stay data for a
-translation of the fleet's own.
-
-**`flake.modules.nixos.bulkhead-agenix-rekey`** decrypts every entry of
-`bulkhead.secrets` as the agenix secret of the same name, with its generator,
-owner and mode. The host imports agenix and agenix-rekey next to it.
-
-**`flake.modules.nixos.bulkhead-traefik`** serves the boxes through Traefik:
-
-- a router and a service per entry of `bulkhead.routes`, under the route's
-  name, on `bulkhead.traefik.entryPoints` (default `websecure`) with the
-  `tls` block `bulkhead.traefik.tls`;
-- per route, the allow list `bulkhead.traefik.allowList` returns, plus the
-  addresses of the boxes that reach the route's service through the proxy. A
-  list that leaves out the boxes' range admits only those boxes;
-- a cross-host entry point per edge from a box on another host: an entry
-  point, a router and an allow list for that host's tailnet address;
-- further middlewares from `bulkhead.traefik.middlewaresFor`, the hook for a
-  fleet's own chains, such as a login in front of a route.
-
-The adapter writes into nixpkgs' `services.traefik` options under stable
-names, so a host changes a single router through the module system:
-
-```nix
-services.traefik.dynamicConfigOptions.http.routers.notes-api.rule =
-  lib.mkForce "Host(`notes.example.org`) && Path(`/api/v1/upload`) && Method(`POST`)";
-```
+Two adapters translate those options for common tools:
+`bulkhead-traefik` serves the boxes through Traefik, and
+`bulkhead-agenix-rekey` decrypts their secrets with agenix.
+[docs/adapters.md](docs/adapters.md) describes both.
 
 ## Checks
 
@@ -139,11 +104,6 @@ false` gets neither the checks nor the stranger box.
 
 This repository checks its fixtures (`just box box-check-b`) and evaluates a
 host that runs all of them (`just test`).
-
-## Specification
-
-[`openspec/specs`](openspec/specs) holds the binding requirements:
-`service-boxes` for the runtime and `service-modules` for the declaration.
 
 ## License
 
