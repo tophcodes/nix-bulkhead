@@ -1,0 +1,104 @@
+# What a box guards against
+
+This page assumes an attacker who runs code inside one box, up to its root
+user, through a flaw in the application or a malicious image. It lists what
+that attacker cannot do, and what stays open: the shared kernel, the hardware,
+resources, the internet and the parts a box shares with its host. The
+`service-boxes` specification lists the binding requirements, and a box's
+VM test checks them on every change.
+
+## What the attacker cannot do
+
+- **Connect to another box.** The host admits a connection to a box from the
+  reverse proxy and from boxes that declare an edge to it, and drops every
+  other one. An attacker in a box reaches the boxes its service declared edges
+  to, on the declared ports, and no others.
+- **Reach the private network.** The host refuses a box every private address
+  except its resolver, its proxy and its edges. The LAN, the router's admin
+  page and the other hosts stay out of reach. A box that joins a LAN segment
+  reaches that segment's subnet and nothing past it.
+- **Send under another address.** The host drops packets from a box's link
+  with a source other than the box's own address. On a LAN segment, the host's
+  bridge drops frames with a MAC or IPv4 address other than the assigned pair.
+- **Use another box's files, or the host's.** Every user ID in a box maps to a
+  host ID that only that box holds. The box's root is an unprivileged user on
+  the host: a setuid file it creates grants nothing outside the box, and files
+  of other boxes and of the host stay foreign to it.
+- **Gain capabilities.** A box keeps podman's default capability set. A NixOS
+  container adds `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE` and `CAP_NET_ADMIN`, which
+  act on the box's own namespaces only. A pod that asks for more fails
+  evaluation.
+- **Call what podman's filter refuses.** The system call filter refuses
+  `io_uring`, `userfaultfd`, `add_key`, `kcmp` and the rest of podman's
+  refused list.
+- **Write a secret.** Each secret arrives read-only and only in the box that
+  declared it.
+
+Inside a NixOS container, a unit listed in `confine` sees only its own
+closure. An attacker in that unit cannot read the box's other files, such as
+the files of the box's other units.
+
+## What stays open
+
+### The shared kernel
+
+Every box runs on its host's kernel. The user namespace, the capability set
+and the system call filter shrink the kernel code a box reaches, and a bug in
+the remaining code gives the attacker the host, and with it every box.
+
+Two parts of that code are larger than for an ordinary process:
+
+- A NixOS container holds `CAP_SYS_ADMIN` and `CAP_NET_ADMIN` in its user
+  namespace. That opens mount, nf_tables and other namespace-scoped kernel
+  code to the box. Exploits for nf_tables (CVE-2024-1086, for one) run
+  through this path.
+- Every allowed system call is attack surface. The filter removes the calls
+  podman removes and no more.
+
+A VM per service, as microvm.nix runs it, closes this hole at the cost of a
+kernel and its memory per service.
+
+### Hardware
+
+Boxes share CPU cores, caches and memory. Side channels in the Spectre
+family read across that boundary; the kernel's mitigations apply, and a box
+adds none. A VM narrows this channel without closing it.
+
+### Resources
+
+The priority tiers set CPU and I/O weights and an OOM score. They set no
+upper bound. A box can fill its host's memory until the OOM killer picks a
+victim, fill the file system that holds its data directory, start processes
+until the host runs out of PIDs, and fill shared kernel tables such as
+conntrack. Each of these degrades every other box on the host.
+
+### The internet
+
+A box reaches every public address. An attacker can download tools and send
+data out. bulkhead keeps no list of allowed destinations.
+
+### Shared components on the host
+
+- The reverse proxy serves every box. A flaw in the proxy reaches every route
+  it serves.
+- A NixOS container reads the host's `/nix/store`. A secret that ends up in
+  the store, through a configuration file that inlines it, is readable from
+  every box on the host. Units in `confine` see only their own closure.
+- The host decrypts every secret. Root on the host reads all of them.
+
+### Inside one box
+
+The attacker owns the whole box: its application, its database, its data
+directory and its secrets. bulkhead separates services from each other and
+leaves the processes inside one service unseparated, except for units in
+`confine`.
+
+### Declared exceptions
+
+- A pod with `hostIds` runs without a user namespace, as the declared host
+  UID and GID. Its root holds that ID on the host, and every file that ID owns
+  is open to it. The declaration names a reason for each such pod.
+- A declared edge is a path the attacker can use. An edge to a database or an
+  admin API grants what that endpoint grants.
+- A pod with `lowPorts` binds ports below 1024 in its own network namespace;
+  no other box gains that.

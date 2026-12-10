@@ -16,6 +16,10 @@ services.
 
 ![How a declaration becomes a box, and where the importing flake takes over](docs/architecture.svg)
 
+[docs/comparison.md](docs/comparison.md) sets bulkhead against
+docker-compose, Kubernetes, Nomad and the upstream NixOS container modules.
+[docs/security.md](docs/security.md) lists what a box guards against.
+
 ## What a service declares
 
 ```nix

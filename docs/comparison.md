@@ -90,4 +90,5 @@ nobody checks.
   boundary holds against a kernel exploit, which a box does not: every box
   shares its host's kernel, guarded by a user namespace, a capability set and
   a system call filter. A microvm costs memory for its own kernel and boots
-  slower than a container.
+  slower than a container. [security.md](security.md) lists what a box
+  guards against and what the shared kernel leaves open.
