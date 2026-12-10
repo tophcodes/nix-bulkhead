@@ -42,7 +42,8 @@ with its MAC, in a oneshot that every container of the pod requires.
 
 **Non-Goals:**
 
-- Closing the nf_tables surface of a NixOS box. See Risks.
+- Closing the nf_tables surface of a NixOS box. A later change restricts
+  nested user namespaces in NixOS boxes; see Follow-up.
 - IPv6 on box links.
 - Moving the data directory setup of a NixOS box out of the container's
   `preStart`.
@@ -138,10 +139,6 @@ meta skuid <proxy> ip daddr <box> tcp dport { <ports> } accept
 
 This also closes undeclared ports of pods, which run no firewall inside.
 
-Alternative: the builder loads a small nftables table into the box's
-namespace from the host, which the box cannot change. It keeps a second
-ruleset per box where one line per box in the fence covers it.
-
 ## Alternatives considered
 
 - **B: a host unit on the veth device, plus a carrier wait in the box.** A
@@ -153,6 +150,10 @@ ruleset per box where one line per box in the fence covers it.
 - **C: retries and `Restart=` per service.** Each service with a boot-time
   network dependency gets its own retry. Every service needs it, and a
   retry that wins the race by luck hides the next one.
+- **D: an nftables table per box namespace for the proxy.** The builder
+  loads a small table into the box's namespace from the host, which limits
+  the proxy to the declared ports. Rejected: the fence stays the one place
+  that filters a box's traffic, and the box cannot change it.
 
 ## Risks / Trade-offs
 
@@ -161,7 +162,7 @@ ruleset per box where one line per box in the fence covers it.
   namespace holds every capability there, `CAP_NET_ADMIN` included, and can
   create a network namespace with nf_tables in it. Dropping `CAP_NET_ADMIN`
   closes the direct path through the box's own network and leaves this one.
-  `docs/security.md` says so.
+  `docs/security.md` says so and names the follow-up change.
 - [A box's unit needs the network capabilities] → It fails after the update.
   Mitigation: the migration plan lists the units to look for.
 - [nspawn behaves differently with a foreign namespace] → No NixOS box has
@@ -180,12 +181,9 @@ ruleset per box where one line per box in the fence covers it.
 2. Update bulkhead and deploy host by host. Every NixOS box restarts once,
    since its container unit changes. Rollback: revert the input.
 
-## Open Questions
+## Follow-up
 
-- The proxy's port list in the fence against a nftables table per box
-  namespace (see "The proxy reaches declared ports only"). The fence line
-  is the smaller change; the per-box table would also stop native services
-  on undeclared ports.
-- Whether to restrict nested user namespaces in NixOS boxes to close the
-  nf_tables path. systemd's sandboxing of confined units creates such
-  namespaces, so a restriction needs its own change.
+- A separate, later change restricts nested user namespaces in NixOS boxes
+  and closes the nf_tables path that `CAP_SYS_ADMIN` still opens. systemd's
+  sandboxing of confined units creates nested user namespaces, so that
+  change has to keep confined units working, and this change leaves it out.

@@ -33,3 +33,4 @@
 - Archive `box-netns` first; the example's snippets need its network at boot.
 - Rename `test` to `test.box` or `test.containers` in importing fleets when they update.
 - `test-secrets` builds on this change.
+- Add `test.peers`, extra boxes a service's check boots, once a concrete test needs it.

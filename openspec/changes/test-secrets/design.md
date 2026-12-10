@@ -97,8 +97,11 @@ the same value.
 
 A generator named by a string comes from `bulkhead.checks.generators`. Its
 default holds `alnum`, `base64`, `hex` and `passphrase` with the same
-commands as agenix-rekey's defaults. A fleet with its own generators sets
-the option from a host, for example
+commands as agenix-rekey's defaults. The default leaves out `dhparams`,
+which takes minutes per build, and `ssh-ed25519`, whose comment needs a
+host name that a check does not have. An importing flake that needs either
+adds it to `bulkhead.checks.generators`. A fleet with its own generators
+sets the option from a host, for example
 `self.nixosConfigurations.<host>.config.age.generators`. A function script
 is called with `pkgs`, `lib`, `name`, `file` and `secret`; `deps` and
 `decrypt` throw. A credential whose generator declares `dependencies`
@@ -117,7 +120,9 @@ adapter's owner, group and mode. The tmpfiles rules for credentials go.
 
 bulkhead's flake takes `agenix` as an input, its `nixpkgs` following
 bulkhead's, and `flake.nix` hands its NixOS module to the check module, so
-an importing flake adds no input for the checks.
+an importing flake adds no input for the checks. An importing flake that
+pins agenix itself points bulkhead's input at its own with
+`inputs.bulkhead.inputs.agenix.follows = "agenix"`.
 
 Alternatives: the importing flake passes agenix's module through
 `bulkhead.checks.hostModules`, which ties every fleet's checks to agenix
@@ -159,7 +164,9 @@ secret:
 
 `ignored_paths` keeps the identity itself out of the configuration file.
 `ignored_matches` would need the SHA256 of the finding, which exists only
-once ggshield has scanned the committed file.
+once ggshield has scanned the committed file. The GitHub app may raise the
+identity once regardless; a maintainer then marks that first finding in the
+GitGuardian dashboard as a test secret.
 
 ## Risks / Trade-offs
 
@@ -173,12 +180,5 @@ once ggshield has scanned the committed file.
 - [An importing fleet's generator needs the network or a secret] → Its
   check fails in the sandbox. The credential gets a `test` value.
 - [The checks pull agenix into every importing flake's lock] → One more
-  input, with `follows` available for nixpkgs.
-
-## Open Questions
-
-- agenix as an input of bulkhead against a module the importing flake
-  passes in.
-- Whether `bulkhead.checks.generators` should include `dhparams`, which
-  takes minutes per build, and an `ssh-ed25519` that uses the secret's name
-  in place of the host's.
+  input, whose `nixpkgs` follows bulkhead's; an importing flake can point
+  it at its own agenix with `follows`.

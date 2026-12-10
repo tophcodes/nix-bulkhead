@@ -40,8 +40,9 @@ None.
 
 ## Impact
 
-- bulkhead's flake gains the input `agenix` (ryantm/agenix), which the
-  check module receives from `flake.nix`.
+- bulkhead's flake gains the input `agenix` (ryantm/agenix) with
+  `inputs.nixpkgs.follows`, which the check module receives from
+  `flake.nix`. An importing flake can override it through `follows`.
 - `checks.nix` gains the generation derivations, the agenix wiring and the
   option `bulkhead.checks.generators`.
 - New files: the test identity and `.gitguardian.yaml` at the repository

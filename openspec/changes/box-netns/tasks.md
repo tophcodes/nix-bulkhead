@@ -26,7 +26,7 @@
 
 ## 5. Documentation
 
-- [ ] 5.1 Update the capability bullet in `docs/security.md` and its open point on nf_tables: `CAP_NET_ADMIN` is gone from NixOS boxes, and nf_tables stays reachable through a nested user namespace that `CAP_SYS_ADMIN` allows; update the README where it names the capability set; verify `prose-check` passes on both
+- [ ] 5.1 Update the capability bullet in `docs/security.md` and its open point on nf_tables: `CAP_NET_ADMIN` is gone from NixOS boxes, and nf_tables stays reachable through a nested user namespace that `CAP_SYS_ADMIN` allows, until a later change restricts nested user namespaces in NixOS boxes; update the README where it names the capability set; verify `prose-check` passes on both
 
 ## 6. Integration
 
@@ -37,3 +37,4 @@
 - Before deploying into the fleet, list the units in NixOS boxes that run `ip`, `nft`, `iptables` or `sysctl -w net.*`, or listen below 1024.
 - Whichever of this change and `fence-checks` lands second replaces `privateNetwork`, `hostAddress`, `localAddress` and `extraVeths` in the guarded fields with `networkNamespace`.
 - `service-tests` builds on this change.
+- A separate change restricts nested user namespaces in NixOS boxes to close the nf_tables path, and keeps the systemd sandboxing of confined units working.

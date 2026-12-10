@@ -34,7 +34,9 @@ is the value the check writes in place of the secret.
 **Non-Goals:**
 
 - Booting boxes a check does not boot today, such as the boxes that reach
-  the box under test. See Open Questions.
+  the box under test. A field `test.peers` for such boxes waits until a
+  concrete test needs it. Today linkding's check covers its edge to
+  postgres from the source side.
 - A test language defined by bulkhead. The snippet is driver Python.
 - Tests for native services or proxied runtimes.
 
@@ -55,6 +57,9 @@ One name groups what a declaration changes or adds for its check. The
 credential's `test` stays a value; it sits one level down, under
 `credentials.<id>`, and means the same thing: what the check uses in place
 of the real one.
+
+The rename breaks every importing flake that sets `test`, and costs each
+one edit; the migration plan names it.
 
 Alternatives: a flat `testScript` next to `test` breaks nothing and leaves
 a fourth field whose name says "test" with a fourth meaning. A module type
@@ -166,10 +171,8 @@ host option. The handles depend on nothing in this repository's fixtures.
    <function>` in `flake.pods`.
 2. Update bulkhead. Rollback: revert the input and the rename.
 
-## Open Questions
+## Follow-up
 
-- The rename of `test` against a separate `testScript` field. The rename
-  costs every importing flake one edit.
-- Whether a service declares extra boxes its check boots, such as the boxes
-  that reach it (`test.peers`), so postgres's check could run linkding.
-  Today linkding's check covers that edge from the source side.
+- `test.peers`: a service declares extra boxes its check boots, such as the
+  boxes that reach it, so postgres's check could run linkding. bulkhead
+  adds it once a concrete test needs it.

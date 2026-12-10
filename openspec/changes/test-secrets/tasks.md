@@ -8,7 +8,7 @@
 
 ## 2. Generation at build time
 
-- [ ] 2.1 Add `bulkhead.checks.generators` with `alnum`, `base64`, `hex` and `passphrase`, each the command agenix-rekey's `age.generators` runs, and verify `nix eval` of the option lists the four names
+- [ ] 2.1 Add `bulkhead.checks.generators` with `alnum`, `base64`, `hex` and `passphrase`, each the command agenix-rekey's `age.generators` runs, and leave out `dhparams` and `ssh-ed25519`; verify `nix eval` of the option lists the four names
 - [ ] 2.2 In `checks.nix`, group the test host's `bulkhead.secrets` by `file` and build one derivation per file that runs the `test` value, the generator or the stub, and pipes it through `age -r`; verify the output of linkding's file decrypts with the identity to 48 alphanumeric characters and the store holds no plaintext copy (`rg` over the derivation's build log and output)
 - [ ] 2.3 Fail the check's evaluation for a generator with `dependencies` and no `test` value, naming the credential, and verify it with a fixture credential under `just test`
 
@@ -35,4 +35,4 @@
 ## Workflow follow-up
 
 - Archive `service-tests` first.
-- Fleets with generators beyond the four defaults set `bulkhead.checks.generators` from a host's `age.generators`.
+- Fleets with generators beyond the four defaults, `dhparams` and `ssh-ed25519` included, set `bulkhead.checks.generators` from a host's `age.generators`.
