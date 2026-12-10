@@ -1,10 +1,16 @@
 # Boxes the checks of this repository run against. They pin the wrapper's
-# behaviour for a NixOS box with data, an edge, a confined unit and a LAN
-# segment, and for a pod with data, an edge, a credential and a segment.
+# behaviour for
 #
-# box-check-b and box-check-pod each get an isolation check; both bring
-# box-check-a along as their edge's target, box-check-b directly and
-# box-check-pod through the proxy, and the stranger comes with every check.
+# - a NixOS box with data, an edge, a LAN segment, a confined unit, a
+#   credential with a test value and a test module;
+# - a pod with data, an edge through the proxy, a credential, a segment, a
+#   port below 1024, a host directory and a device;
+# - a pod without a user namespace, with data, a credential and a test
+#   container.
+#
+# box-check-b and box-check-pod bring box-check-a along as their edge's
+# target, box-check-b directly and box-check-pod through the proxy, and the
+# stranger comes with every check.
 {lib, ...}: let
   # nginx on 8080, the smallest unit a check can confine, score and connect to.
   fixture = {
@@ -33,6 +39,33 @@
       };
     };
   };
+
+  # A busybox image that runs `cmd`, the smallest a check can connect to.
+  image = pkgs: name: cmd:
+    pkgs.dockerTools.streamLayeredImage {
+      inherit name;
+      tag = "latest";
+      contents = [pkgs.busybox];
+      extraCommands = "mkdir -p srv && echo ${name} > srv/index.html";
+      config.Cmd = cmd;
+    };
+  httpd = port: ["httpd" "-f" "-p" (toString port) "-h" "/srv"];
+
+  b = fixture {
+    name = "box-check-b";
+    # The test host's bridge `lanseg`, which it keeps for the LAN checks.
+    # Routed through the LAN peer the test script puts at 10.77.0.2.
+    segments.lanseg = {
+      address = "10.77.0.10/24";
+      gateway = "10.77.0.2";
+    };
+    reaches = [
+      {
+        service = "box-check-a";
+        port = "http";
+      }
+    ];
+  };
 in {
   flake.boxes = {
     box-check-a =
@@ -47,59 +80,97 @@ in {
         # comparison.
         hosts = ["example"];
       };
-    box-check-b = fixture {
-      name = "box-check-b";
-      # The test host's bridge `lanseg`, which it keeps for the LAN checks.
-      # Routed through the LAN peer the test script puts at 10.77.0.2.
-      segments.lanseg = {
-        address = "10.77.0.10/24";
-        gateway = "10.77.0.2";
+
+    box-check-b =
+      b
+      // {
+        # `witness` starts only where the credential holds its test value
+        # and the test module ran, so a box that boots without a failed unit
+        # took both.
+        credentials.token = {
+          file = /dev/null;
+          test = "box-check-token";
+        };
+        test.environment.etc."box-check-test".text = "";
+        box = {
+          imports = [b.box];
+          systemd.services.witness = {
+            wantedBy = ["multi-user.target"];
+            serviceConfig.LoadCredential = ["token"];
+            script = ''
+              [ "$(cat "$CREDENTIALS_DIRECTORY/token")" = box-check-token ]
+              [ -e /etc/box-check-test ]
+              exec sleep infinity
+            '';
+          };
+        };
+      };
+  };
+
+  flake.pods = {
+    # busybox httpd on port 80 as a user other than root, which binds there
+    # with `lowPorts` only.
+    box-check-pod = {
+      ports.http = 80;
+      lowPorts = true;
+      segments.lanseg.address = "10.77.0.11/24";
+      data = "/var/lib/box-check-pod";
+      # The test host writes a plain file where a secret backend would
+      # decrypt one, so nothing reads this path.
+      credentials.token = {
+        file = /dev/null;
+        uid = 1000;
       };
       reaches = [
         {
           service = "box-check-a";
           port = "http";
+          via = "proxy";
         }
       ];
-    };
-  };
-
-  # busybox httpd on 8080 as a user other than root, the smallest image a
-  # check can connect to.
-  flake.pods.box-check-pod = {
-    ports.http = 8080;
-    segments.lanseg.address = "10.77.0.11/24";
-    data = "/var/lib/box-check-pod";
-    # The test host writes a plain file where a secret backend would decrypt
-    # one, so nothing reads this path.
-    credentials.token = {
-      file = /dev/null;
-      uid = 1000;
-    };
-    reaches = [
-      {
-        service = "box-check-a";
-        port = "http";
-        via = "proxy";
-      }
-    ];
-    containers = {pkgs, ...}: {
-      web = {
-        imageStream = pkgs.dockerTools.streamLayeredImage {
-          name = "box-check-pod";
-          tag = "latest";
-          contents = [pkgs.busybox];
-          extraCommands = "mkdir -p srv && echo box-check-pod > srv/index.html";
-          config.Cmd = ["httpd" "-f" "-p" "8080" "-h" "/srv"];
+      containers = {pkgs, ...}: {
+        web = {
+          imageStream = image pkgs "box-check-pod" (httpd 80);
+          user = "1000:1000";
+          volumes = [
+            "/var/lib/box-check-pod:/data"
+            # A host directory outside `data`, as a NAS's share.
+            "/srv/box-check-share:/share"
+          ];
+          extraOptions = ["--device=/dev/box-check-device"];
         };
-        user = "1000:1000";
-        volumes = ["/var/lib/box-check-pod:/data"];
+      };
+    };
+
+    # Runs as a host user and group of its own, without a user namespace.
+    # Its own container exits at once; the check runs the test container in
+    # its place.
+    box-check-hostids = {
+      ports.http = 8080;
+      hostIds = {
+        uid = 1500;
+        gid = 1500;
+        reason = "the check covers a box without a user namespace";
+      };
+      data = "/var/lib/box-check-hostids";
+      credentials.token = /dev/null;
+      containers = {pkgs, ...}: {
+        web = {
+          imageStream = image pkgs "box-check-hostids" ["false"];
+          volumes = ["/var/lib/box-check-hostids:/data"];
+        };
+      };
+      test = {pkgs, ...}: {
+        web = {
+          imageStream = image pkgs "box-check-hostids" (httpd 8080);
+          volumes = ["/var/lib/box-check-hostids:/data"];
+        };
       };
     };
   };
 
   bulkhead.checks = {
-    boxes = lib.mkForce ["box-check-b" "box-check-pod"];
+    boxes = lib.mkForce ["box-check-b" "box-check-pod" "box-check-hostids"];
     proxy = true;
   };
 }

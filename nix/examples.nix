@@ -17,6 +17,7 @@ in {
         "box-check-a"
         "box-check-b"
         "box-check-pod"
+        "box-check-hostids"
         "box-check-stranger"
         "bulkhead-traefik"
         "bulkhead-agenix-rekey"
