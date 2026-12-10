@@ -306,15 +306,8 @@ for seg in me["segments"]:
     peer_lan = seg["gateway"] or free[1]
     bridge = seg["bridge"]
     peer = f"lanpeer-{bridge}"
-    # The link's name and the commands that run in the box's network
-    # namespace as the host: a pod's namespace has a name, a NixOS
-    # box's is its leader's.
-    if is_pod(box):
-        link = seg["inside"]
-        netns = f"ip netns exec {machine_of(box)}"
-    else:
-        link = seg["port"]
-        netns = f"nsenter -t {pids_of(box)[0]} -n"
+    link = seg["inside"]
+    netns = netns_of(box)
     host.succeed(
         f"ip addr add {host_lan}/{net.prefixlen} dev {bridge}",
         f"ip link set {bridge} up",
@@ -370,3 +363,28 @@ for seg in me["segments"]:
             f"{netns} ip link set {link} up",
         )
         assert not connects(run_in(box), peer_lan, 9999), f"{box} with a forged MAC"
+
+if not is_pod(box):
+    m = machine_of(box)
+    port = ports[box][0]
+
+    def booted():
+        host.wait_until_succeeds(f"systemctl is-active container@{m}.service", timeout=120)
+        status, state = host.execute(f"timeout 300 systemctl -M {m} is-system-running --wait")
+        assert status == 0, f"{box} booted {state.strip()}"
+        host.wait_until_succeeds(f"runuser -u traefik -- {nc} -z -w 3 {me['address']} {port}", timeout=300)
+
+    with subtest("the host builds a box's links before its container starts"):
+        host.succeed(f"systemctl stop container@{m}.service box-{box}.service")
+        host.succeed(f"systemctl start box-{box}.service")
+        host.fail(f"systemctl is-active container@{m}.service")
+        host.succeed(f"ip -o link show ve-{m} | grep -q '[<,]UP[,>]'")
+        host.succeed(f"ip link show vi-{m}")
+        host.succeed(f"systemctl start container@{m}.service")
+        booted()
+
+    with subtest("a box comes back after its nspawn is killed"):
+        pid = host.succeed(f"systemctl show -p MainPID --value container@{m}.service").strip()
+        host.succeed(f"systemctl kill --kill-whom=main -s KILL container@{m}.service")
+        host.wait_until_succeeds(f"[ \"$(systemctl show -p MainPID --value container@{m}.service)\" != {pid} ]", timeout=60)
+        booted()

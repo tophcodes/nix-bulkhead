@@ -35,155 +35,140 @@ with its MAC, in a oneshot that every container of the pod requires.
 
 **Goals:**
 
-- A NixOS box has its full network from its first process on, in both
+- A NixOS box has its full network before its services start, in both
   directions.
-- One builder for the network of both kinds of box.
+- One builder for the links of both kinds of box.
 - No packet reaches or leaves a box before the fence has loaded.
 
 **Non-Goals:**
 
-- Closing the nf_tables surface of a NixOS box. A later change restricts
-  nested user namespaces in NixOS boxes; see Follow-up.
+- Taking `CAP_NET_ADMIN` from a NixOS box; see Follow-up.
 - IPv6 on box links.
 - Moving the data directory setup of a NixOS box out of the container's
   `preStart`.
 
 ## Decisions
 
-### The host builds the namespace, nspawn joins it
+### The host builds the links, nspawn moves them
 
-nixos-containers has `containers.<name>.networkNamespace`, which writes
-`NETWORK_NAMESPACE_PATH` into the container's configuration file; the start
-script passes it to nspawn as `--network-namespace-path`. The option
-excludes `privateNetwork` and `interfaces`. With `privateNetwork = false` and
-no addresses, the start script passes neither `--private-network` nor
+nspawn 260 takes `--network-interface=<host name>:<box name>`. It moves the
+host's interface into the box's network namespace under the second name
+before the box's first process runs, and moves it back under its first name
+when the box stops. The option implies a private network namespace, which
+nspawn creates in the box's user namespace.
+
+`box-<service>` creates, per link, a veth pair on the host. The host end
+gets the host's address and the route to the box, or joins the segment's
+bridge. The inside end keeps a temporary name, `vi-<machine>` for the box's
+link to the host and `vt-<hash>` for a segment, and carries the MAC the host
+derived for it; a MAC survives the move into another namespace. nspawn moves
+`vi-<machine>` in as `eth0` and each `vt-<hash>` as `lan<i>`.
+
+The container keeps `privateNetwork = true` and drops `hostAddress`,
+`localAddress` and `extraVeths`, so the start script passes no
 `--network-veth`, the container init skips its `eth0` setup, and
 `postStartScript` finds nothing to do.
 
-A NixOS box sets `networkNamespace = "/run/netns/<machine>"` and drops
-`privateNetwork`, `hostAddress`, `localAddress` and `extraVeths`. The unit
-that builds the namespace runs before `container@<machine>`.
+### The box sets its addresses before sysinit.target
+
+A move into another network namespace drops an interface's addresses and
+routes and sets it down. nspawn configures no address on a moved interface.
+A unit in the box, `box-network`, with `DefaultDependencies=no`, ordered
+before `sysinit.target` and `network-pre.target`, sets `lo`, `eth0` and each
+`lan<i>` up and adds the addresses and routes the pod's builder adds inside
+its namespace. Every unit with default dependencies starts after it.
 
 ### One builder, one unit name
 
 The pod's network script moves into a function under `config.bulkhead.lib`
 that takes the placement, the segments, the host's LAN address and
-`lowPorts`, and returns the commands that build the namespace and the
-commands that remove it. It does what the pod's unit does today:
-
-- `ip netns add <machine>`, the veth pair `ve-<machine>` and `eth0`, the
-  host address on the host end, the box address in the namespace, the route
-  to the box, the default route to the host, `lo` up;
-- per segment, the link with its host end `vs-<hash>` on the bridge, its
-  inside end `lan<i>` with the derived MAC and the segment address, and the
-  routes from `segmentRoutes`;
-- `ip_unprivileged_port_start=0` for a pod with `lowPorts`.
-
-Both kinds of box run it in a oneshot `box-<service>`. A pod's unit keeps its
-data setup next to it. A NixOS box's unit holds the network alone;
-`container@<machine>` requires it, starts after it and is `PartOf` it, as a
-pod's containers are, so a rebuilt namespace restarts the box. A restart of
-the container alone, such as the exit status 133 of a reboot inside the box,
-keeps the namespace.
+`lowPorts`. For a pod it returns the commands that build the namespace and
+everything in it. For a NixOS box it returns the commands that build the
+pairs and the host ends on the host, and the commands `box-network` runs in
+the box. Both kinds run the host part in a oneshot `box-<service>`. A pod's
+unit keeps its data setup next to it. `container@<machine>` requires it,
+starts after it and is `PartOf` it, as a pod's containers are, so rebuilt
+links restart the box. A restart of the container alone, such as the exit
+status 133 of a reboot inside the box, keeps the links: nspawn moves them
+back to the host when the box stops.
 
 Inside a NixOS box the segment links are named `lan<i>`, as in a pod, where
 they carried the host's port name `vs-<hash>` before. The fence matches host
 names only, and no box declaration names the inside link.
 
-Alternative: a separate builder per kind. The segment code has diverged
-between the two kinds once already: the NixOS box sets the MAC after the box
-runs, the pod before.
-
 ### The fence comes first
 
 `box.nix` already makes the unit that brings a box up require and follow
 `box-firewall.service` and the bridge device of each segment. That unit
-becomes `box-<service>` for both kinds, so the namespace, and with it any
-packet to or from the box, exists only once the fence has loaded. A failed
+becomes `box-<service>` for both kinds, so the links, and with them any
+packet to or from the box, exist only once the fence has loaded. A failed
 load keeps every box down, as before.
-
-### The box gives up `CAP_NET_ADMIN`
-
-The host's user namespace owns a namespace that `ip netns add` creates on
-the host. The kernel checks `CAP_NET_ADMIN`, `CAP_NET_RAW` and
-`CAP_NET_BIND_SERVICE` against the user namespace that owns the network
-namespace, so the box's root holds none of them there, whatever its bounding
-set says. Consequences:
-
-- `keptCapabilities` drops `CAP_NET_ADMIN`, and the box's nspawn flags drop
-  it explicitly: `nspawnCapabilities` lists nspawn's default set without it,
-  so the difference no longer covers it. The box check reads the bounding
-  set as before.
-- The box's `networking.firewall` is off. nixos-containers configures no
-  addresses for a container without `privateNetwork`; bulkhead sets none
-  either. systemd in the box fails to set up loopback with EPERM; the
-  builder has brought `lo` up already, and the box check shows whether the
-  failure stops a unit.
-- A process in a NixOS box binds ports from 1024 up only. bulkhead's
-  assertion already requires that for declared ports; a unit that listens
-  below 1024 on a port nobody else reaches, such as a local nginx on 80,
-  fails to start after the change.
-- A unit that writes `net.*` sysctls or calls `ip` in the box fails. The box
-  check shows such a unit as failed in the boot.
 
 ### The proxy reaches declared ports only
 
-The box's firewall admitted its declared ports, which shut the proxy out of
-every other port. The host's output chain admits the proxy's user to every
-box address. With the box's firewall off, that rule names each box with its
-declared ports:
+The host's output chain admits the proxy's user to every box address. A
+NixOS box's own firewall shuts the proxy out of undeclared ports; a pod runs
+no firewall. The rule names each box with its declared ports:
 
 ```
 meta skuid <proxy> ip daddr <box> tcp dport { <ports> } accept
 ```
 
-This also closes undeclared ports of pods, which run no firewall inside.
-
 ## Alternatives considered
 
+- **A: the host builds the namespace, nspawn joins it.** bulkhead creates
+  `/run/netns/<machine>` on the host and hands it to the container through
+  `containers.<machine>.networkNamespace`; the box would lose
+  `CAP_NET_ADMIN` over its own network. Rejected: nspawn 260 clones the
+  inner child with `CLONE_NEWUSER` and calls `setns` on the network
+  namespace afterwards (`src/nspawn/nspawn.c`). The kernel requires
+  `CAP_SYS_ADMIN` in the user namespace that owns the network namespace,
+  which the box's root lacks, and nspawn fails with "Failed to join network
+  namespace: Operation not permitted". Measured in the box check.
 - **B: a host unit on the veth device, plus a carrier wait in the box.** A
   unit triggered by `sys-subsystem-net-devices-ve-<machine>.device` brings
   the host end up while the box boots, and a unit in the box waits for
-  carrier before `network-online.target`. The box keeps `CAP_NET_ADMIN` and
-  nspawn's veth. It needs a `mkForce` over nixos-containers' `postStart`
-  and gives a NixOS box a second network path next to the pod's.
+  carrier before `network-online.target`. It needs a `mkForce` over
+  nixos-containers' `postStart` and gives a NixOS box a second network path
+  next to the pod's.
 - **C: retries and `Restart=` per service.** Each service with a boot-time
   network dependency gets its own retry. Every service needs it, and a
   retry that wins the race by luck hides the next one.
 - **D: an nftables table per box namespace for the proxy.** The builder
   loads a small table into the box's namespace from the host, which limits
   the proxy to the declared ports. Rejected: the fence stays the one place
-  that filters a box's traffic, and the box cannot change it.
+  that filters a box's traffic.
 
 ## Risks / Trade-offs
 
-- [nf_tables stays reachable] → A NixOS box keeps `CAP_SYS_ADMIN`, which
-  lets a process create a nested user namespace. A process in a new user
-  namespace holds every capability there, `CAP_NET_ADMIN` included, and can
-  create a network namespace with nf_tables in it. Dropping `CAP_NET_ADMIN`
-  closes the direct path through the box's own network and leaves this one.
-  `docs/security.md` says so and names the follow-up change.
-- [A box's unit needs the network capabilities] → It fails after the update.
-  Mitigation: the migration plan lists the units to look for.
-- [nspawn behaves differently with a foreign namespace] → No NixOS box has
-  run with `--private-users` and `--network-namespace-path` together yet.
-  The box checks of every NixOS fixture boot that combination before the
-  change merges.
+- [nspawn dies without cleanup] → When nspawn is killed, the kernel drops
+  the box's network namespace with the inside ends, and a veth pair dies
+  with either end. The next container start then finds no interface to
+  move. Mitigation: the container's `preStart` runs the host part of the
+  builder again when `vi-<machine>` is missing.
+- [The box changes its own network] → The box's root keeps `CAP_NET_ADMIN`
+  in its network namespace and can change its addresses, routes, MACs and
+  packet filter, as before this change. The fence drops a foreign source
+  address at the host end of the box's link, and the bridge table drops
+  foreign MACs and addresses on a segment.
 - [`fence-checks` guards the old fields] → Its assertion list names
-  `privateNetwork`, `hostAddress`, `localAddress` and `extraVeths`. The
-  change that lands second replaces them with `networkNamespace`.
+  `hostAddress`, `localAddress` and `extraVeths`. The change that lands
+  second replaces them with the `--network-interface` flags.
 
 ## Migration Plan
 
-1. Per host, list the units in NixOS boxes that run `ip`, `nft`,
-   `iptables` or `sysctl -w net.*`, or listen below 1024. Move each listener
-   to a port from 1024 up, or the service to a pod with `lowPorts`.
-2. Update bulkhead and deploy host by host. Every NixOS box restarts once,
-   since its container unit changes. Rollback: revert the input.
+Update bulkhead and deploy host by host. Every NixOS box restarts once,
+since its container unit changes. Rollback: revert the input.
 
 ## Follow-up
 
+- **Revisit for defense in depth: a network namespace the host owns.** The
+  host would configure the box's addresses through `nsenter` after nspawn
+  moved the links, and the box would give up `CAP_NET_ADMIN`, so no process
+  in a box could change its own network. nspawn offers no hook between the
+  move and the box's first process, so this needs a handshake: the box's
+  init waits until the host has configured `eth0`.
 - A separate, later change restricts nested user namespaces in NixOS boxes
-  and closes the nf_tables path that `CAP_SYS_ADMIN` still opens. systemd's
+  and closes the nf_tables path that `CAP_SYS_ADMIN` opens. systemd's
   sandboxing of confined units creates nested user namespaces, so that
-  change has to keep confined units working, and this change leaves it out.
+  change has to keep confined units working.

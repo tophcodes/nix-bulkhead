@@ -111,13 +111,9 @@ in {
             }
           ];
 
-        # The unit that brings the box up starts after its firewall, and after
-        # the bridge of each LAN segment it joins.
-        systemd.services.${
-          if kind == "nixos"
-          then "container@${placement.machine}"
-          else "box-${name}"
-        } = let
+        # The unit that builds the box's network starts after its firewall,
+        # and after the bridge of each LAN segment it joins.
+        systemd.services."box-${name}" = let
           deps = ["box-firewall.service"] ++ map (s: "sys-subsystem-net-devices-${s.bridge}.device") segments;
         in {
           requires = deps;

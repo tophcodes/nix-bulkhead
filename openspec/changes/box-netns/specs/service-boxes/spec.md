@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A box has its network before it boots
-The host SHALL build a box's network namespace, for a NixOS container as for a pod, before any process of the box starts: both ends of its link to the host, its address, its routes, and on each LAN segment its link with its MAC and address. The host SHALL build it only after the fence has loaded. A restart of a NixOS container SHALL keep its network namespace.
+The host SHALL build both ends of every link of a box, for a NixOS container as for a pod, before any process of the box starts: the host end with its address and route or on its segment's bridge, and the inside end with the MAC the host derived for it. The host SHALL build them only after the fence has loaded. A box's addresses and routes SHALL be in place before any of its services starts. A restart of a NixOS container SHALL keep its links.
 
 #### Scenario: A box reaches its edges, resolver and proxy while it boots
 - **WHEN** a unit ordered before `multi-user.target` in a NixOS box connects to its host's resolver, to the proxy and to a declared edge
@@ -19,31 +19,13 @@ The host SHALL build a box's network namespace, for a NixOS container as for a p
 
 #### Scenario: The fence fails to load
 - **WHEN** the host's fence fails to load
-- **THEN** the host builds no box's network namespace and starts no box
+- **THEN** the host builds no box's links and starts no box
 
 #### Scenario: A segment link at start
-- **WHEN** a NixOS box that declares a LAN segment starts its first process
+- **WHEN** a service in a NixOS box that declares a LAN segment starts
 - **THEN** the box's link on that segment carries the MAC and address the host derived for it
 
-### Requirement: The host owns a box's network
-The host's user namespace SHALL own every box's network namespace. No process in a box SHALL change the links, addresses, routes or packet filter of that namespace.
-
-#### Scenario: A box changes its address
-- **WHEN** a process in a NixOS box, as the box's root, adds an address to `eth0` or replaces its default route
-- **THEN** the kernel refuses the change
-
 ## MODIFIED Requirements
-
-### Requirement: A box keeps a fixed capability set
-A NixOS container SHALL keep podman's default capabilities plus `CAP_SYS_ADMIN` and `CAP_SYS_PTRACE`, which systemd in the box needs to sandbox its units, and SHALL NOT hold `CAP_NET_ADMIN`. A pod container SHALL keep podman's default capabilities and system call filter, and evaluation SHALL fail when it sets its own network, ports, user namespace, cgroup, capabilities or security options.
-
-#### Scenario: A box is inspected
-- **WHEN** the box check reads the bounding set of a NixOS container's init
-- **THEN** it holds no capability outside that set
-
-#### Scenario: A pod container adds a capability
-- **WHEN** a pod container sets `capabilities.NET_ADMIN = true`
-- **THEN** evaluation fails naming the container and its box
 
 ### Requirement: Only the proxy and declared edges reach a box
 A box SHALL answer on its own address. Its host SHALL admit connections to it from the proxy, to the box's declared ports, and from boxes and host services that declare an edge to it, to the edge's port, and SHALL refuse all others, including native processes and other boxes.

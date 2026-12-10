@@ -2,7 +2,8 @@
 # behaviour for
 #
 # - a NixOS box with data, an edge, a LAN segment, a confined unit, a
-#   credential with a test value and a test module;
+#   credential with a test value, a test module and a unit that needs the
+#   network during boot;
 # - a pod with data, an edge through the proxy, a credential, a segment, a
 #   port below 1024, a host directory and a device;
 # - a pod without a user namespace, with data, a credential and a test
@@ -98,8 +99,34 @@ in {
           test = "box-check-token";
         };
         test.environment.etc."box-check-test".text = "";
+        # network-at-boot connects to box-check-a once, without retry.
+        nixos.systemd.services."container@box-check-b".after = ["container@box-check-a.service"];
         box = {
+          config,
+          edges,
+          pkgs,
+          ...
+        }: {
           imports = [b.box];
+          # Connects once during boot to the host's resolver, the proxy and
+          # its edge, so a box without network at boot fails its check.
+          # box-check-a booted first (see `nixos` above).
+          systemd.services.network-at-boot = let
+            hostAddress = lib.head config.networking.nameservers;
+            nc = "${pkgs.netcat-openbsd}/bin/nc -z -w 3";
+          in {
+            wantedBy = ["multi-user.target"];
+            before = ["multi-user.target"];
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+            };
+            script = ''
+              ${nc} ${hostAddress} 53
+              ${nc} ${hostAddress} 80
+              ${nc} ${lib.replaceStrings [":"] [" "] edges.box-check-a.http}
+            '';
+          };
           systemd.services.witness = {
             wantedBy = ["multi-user.target"];
             serviceConfig.LoadCredential = ["token"];

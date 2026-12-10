@@ -71,6 +71,11 @@ in {
         # The box's own modules shadow `config`.
         hostConfig = config;
         caBundle = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+        network = lib'.boxNetwork pkgs {
+          inherit placement segments;
+          pod = false;
+          hostLan = config.bulkhead.addresses.lan;
+        };
       in {
         imports = [common.nixos] ++ lib.optional (nixos != null) nixos;
 
@@ -81,42 +86,43 @@ in {
           })
           declared.ports;
 
+        # The box's links (boxNetwork), complete before nspawn starts. nspawn
+        # moves the inside ends into the box and back to the host when the
+        # box stops, so a restart of the container alone, as after a reboot
+        # inside the box, keeps them.
+        systemd.services."box-${name}" = {
+          description = "Links of box ${name}";
+          script = network.start;
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStop = network.stop;
+          };
+        };
+
         systemd.services."container@${placement.machine}" = {
-          preStart = lib.mkIf (data != null) (lib.mkBefore "${lib'.dataOwner pkgs} ${data} ${toString placement.uidBase}");
+          requires = ["box-${name}.service"];
+          after = ["box-${name}.service"];
+          partOf = ["box-${name}.service"];
+          preStart = lib.mkBefore ''
+            ${lib.optionalString (data != null) "${lib'.dataOwner pkgs} ${data} ${toString placement.uidBase}"}
+            # A killed nspawn takes the box's network namespace down with the
+            # inside ends, and each veth pair with them.
+            if ! ${pkgs.iproute2}/bin/ip link show ${network.transit} >/dev/null 2>&1; then
+              ${network.start}
+            fi
+          '';
           serviceConfig = {
             # Over the module's machine.slice: a tier slice below it would only
             # divide what machine.slice gets next to system.slice.
             Slice = lib.mkForce common.slice;
             OOMScoreAdjust = lib'.oomScoreAdjust.${declared.tier};
           };
-          # Once the box runs, the host sets each LAN link's MAC and routes
-          # (segmentRoutes). nspawn creates the links inside the box's network
-          # namespace, where the box could change both; the bridge drops
-          # frames with any other MAC.
-          postStart = lib.mkIf (segments != []) (lib.mkAfter ''
-            leader=$(${pkgs.systemd}/bin/machinectl show ${placement.machine} -p Leader --value)
-            inbox() { ${pkgs.util-linux}/bin/nsenter -t "$leader" -n ${pkgs.iproute2}/bin/ip "$@"; }
-            ${lib.concatMapStrings (s: ''
-                inbox link set dev ${s.port} down
-                inbox link set dev ${s.port} address ${s.mac}
-                inbox link set dev ${s.port} up
-              '')
-              segments}
-            ${lib'.segmentRoutes "inbox" (s: s.port) placement.hostAddress config.bulkhead.addresses.lan segments}
-          '');
         };
 
         containers.${placement.machine} = {
           autoStart = true;
           privateNetwork = true;
-          inherit (placement) hostAddress localAddress;
-          # One link per LAN segment, its host end on the segment's bridge.
-          extraVeths = lib.listToAttrs (map (s:
-            lib.nameValuePair s.port {
-              hostBridge = s.bridge;
-              localAddress = "${s.address}/${toString s.prefix}";
-            })
-          segments);
 
           # A fixed range, so the box keeps its IDs across restarts and the
           # files it owns keep their owners. `chown` shifts the box's root
@@ -136,6 +142,7 @@ in {
               "--drop-capability=${lib.concatStringsSep "," lib'.droppedCapabilities}"
             ]
             ++ map (call: "--system-call-filter=~${call}") lib'.refusedSystemCalls
+            ++ map (i: "--network-interface=${i}") network.interfaces
             # Bound without an ID mapping: a mapped mount makes the box's root
             # host root for every file on it.
             ++ lib.optional (data != null) "--bind=${data}:${data}"
@@ -189,6 +196,20 @@ in {
             # set, 1.9 s and 420 MB with its own.
             nixpkgs.pkgs = pkgs;
             networking.firewall.allowedTCPPorts = lib.attrValues declared.ports;
+            # The box's addresses and routes on the links nspawn moved in,
+            # before any unit with default dependencies starts. A move into
+            # another namespace drops an interface's addresses.
+            systemd.services.box-network = {
+              description = "Addresses and routes of the box";
+              unitConfig.DefaultDependencies = false;
+              wantedBy = ["sysinit.target"];
+              before = ["sysinit.target" "network-pre.target"];
+              serviceConfig = {
+                Type = "oneshot";
+                RemainAfterExit = true;
+              };
+              script = network.inside;
+            };
             # The host's resolver, at the host's end of the veth pair. The
             # host's own resolv.conf names resolvers on the host's loopback,
             # which the box does not share.

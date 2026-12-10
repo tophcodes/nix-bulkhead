@@ -62,7 +62,7 @@ in {
         credentials = creds;
       };
       inherit (common) placement declared edges segments;
-      inherit (placement) machine veth hostAddress localAddress uidBase;
+      inherit (placement) machine hostAddress uidBase;
       unit = "box-${name}";
       range = "0:${toString uidBase}:65536";
       # The user and group that own the box's data and create the directories
@@ -139,7 +139,11 @@ in {
         specs =
           containers {inherit edges pkgs;}
           // lib.optionalAttrs (test != null && config.bulkhead.testHost) (test {inherit edges pkgs;});
-        ip = "${pkgs.iproute2}/bin/ip";
+        network = lib'.boxNetwork pkgs {
+          inherit placement segments lowPorts;
+          pod = true;
+          hostLan = config.bulkhead.addresses.lan;
+        };
         sources = lib.unique (lib.concatMap (spec: map (v: lib.head (lib.splitString ":" v)) (spec.volumes or [])) (lib.attrValues specs));
         # Directories below `data` that a container mounts. podman refuses to
         # bind a source that does not exist.
@@ -216,9 +220,8 @@ in {
             }) (spec.dependsOn or []))
           specs);
 
-        # The box's network, built like a NixOS box's so the firewall treats
-        # both forms alike: a veth pair `ve-<machine>` with the box's two
-        # addresses, and a network namespace named after the machine.
+        # The box's data and network (boxNetwork), before any container
+        # starts.
         systemd.services.${unit} = {
           description = "Network and data of box ${name}";
           wantedBy = ["multi-user.target"];
@@ -238,39 +241,12 @@ in {
               ''
             )}
             ${lib.optionalString (dataMounts != []) "${pkgs.util-linux}/bin/setpriv --reuid=${toString owner.uid} --regid=${toString owner.gid} --clear-groups ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArgs dataMounts}"}
-            # Deleting the veth removes both ends at once. `netns del` only
-            # drops the name, and the kernel tears down the namespace and its
-            # end of the pair later. That takes over 15 s when every box on
-            # the host stops together, and a new `ve-` link collides with it.
-            ${ip} link del ${veth} 2>/dev/null || true
-            ${ip} netns del ${machine} 2>/dev/null || true
-            ${ip} netns add ${machine}
-            ${ip} link add ${veth} type veth peer name eth0 netns ${machine}
-            ${ip} addr add ${hostAddress}/32 dev ${veth}
-            ${ip} link set ${veth} up
-            ${ip} route add ${localAddress}/32 dev ${veth}
-            ${ip} -n ${machine} link set lo up
-            ${ip} -n ${machine} addr add ${localAddress}/32 dev eth0
-            ${ip} -n ${machine} link set eth0 up
-            ${ip} -n ${machine} route add ${hostAddress}/32 dev eth0
-            ${ip} -n ${machine} route add default via ${hostAddress}
-            ${lib.optionalString lowPorts "${ip} netns exec ${machine} ${pkgs.procps}/bin/sysctl -qw net.ipv4.ip_unprivileged_port_start=0"}
-            # One link per LAN segment, its host end on the segment's bridge.
-            ${lib.concatMapStrings (s: ''
-                ${ip} link del ${s.port} 2>/dev/null || true
-                ${ip} link add ${s.port} type veth peer name ${s.inside} netns ${machine}
-                ${ip} link set ${s.port} master ${s.bridge} up
-                ${ip} -n ${machine} link set ${s.inside} address ${s.mac}
-                ${ip} -n ${machine} addr add ${s.address}/${toString s.prefix} dev ${s.inside}
-                ${ip} -n ${machine} link set ${s.inside} up
-              '')
-              segments}
-            ${lib.optionalString (segments != []) (lib'.segmentRoutes "${ip} -n ${machine}" (s: s.inside) hostAddress config.bulkhead.addresses.lan segments)}
+            ${network.start}
           '';
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
-            ExecStop = ["-${ip} link del ${veth}"] ++ map (s: "-${ip} link del ${s.port}") segments ++ ["${ip} netns del ${machine}"];
+            ExecStop = network.stop;
           };
         };
 
