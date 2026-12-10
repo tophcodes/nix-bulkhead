@@ -177,8 +177,8 @@ in {
       lowPorts = true;
       segments.lanseg.address = "10.77.0.11/24";
       data = "/var/lib/box-check-pod";
-      # The test host writes a plain file where a secret backend would
-      # decrypt one, so nothing reads this path.
+      # Nothing reads this path: the checks encrypt a value of their own,
+      # and the example host is never activated.
       credentials.token = {
         file = /dev/null;
         uid = 1000;
@@ -205,6 +205,9 @@ in {
       test.script = ''
         page = box.succeed("wget -qO- http://127.0.0.1/", container="web").strip()
         assert page == "box-check-pod", page
+        # agenix decrypted the credential owned by the container's user.
+        owner = box.succeed("stat -c '%u %a' /run/secrets/token", container="web").strip()
+        assert owner == "1000 400", owner
       '';
     };
 

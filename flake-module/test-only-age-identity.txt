@@ -1,0 +1,4 @@
+# TEST ONLY. bulkhead's VM checks encrypt the credentials they generate
+# to this identity and decrypt them inside the test VM. It is public on
+# purpose. Never encrypt a real secret to it, and never add it to a host.
+AGE-SECRET-KEY-186TY6A5EPGN5UCCT6V8M6K8FUHHFHCW9845RMDE6DTPSJFEJ9NFQ5DMWRT

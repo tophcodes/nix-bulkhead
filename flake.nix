@@ -10,6 +10,11 @@
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-parts.follows = "flake-parts";
     };
+    # Decrypts the credentials inside the box checks' test VM.
+    agenix = {
+      url = "github:ryantm/agenix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   # `flakeModules.default` carries everything another flake imports. The files
@@ -18,7 +23,11 @@
   # written as an importing flake writes its own; the example host runs them.
   outputs = inputs @ {flake-parts, ...}:
     flake-parts.lib.mkFlake {inherit inputs;} (let
-      default = inputs.import-tree ./flake-module;
+      # Bound here, since an importing flake's `inputs` holds no agenix.
+      default = {
+        imports = [(inputs.import-tree ./flake-module)];
+        bulkhead.checks.agenix = inputs.agenix.nixosModules.default;
+      };
     in {
       imports = [
         inputs.flake-parts.flakeModules.flakeModules

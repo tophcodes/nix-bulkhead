@@ -219,6 +219,25 @@ test.script = ''
 '';
 ```
 
+The test host decrypts the boxes' credentials as a fleet host does. At build
+time, the check makes one value per credential file: the `test` value of a
+credential that names the file, else the output of its generator, else
+`test-credential@example.org`. It encrypts the value to bulkhead's test
+identity, `flake-module/test-only-age-identity.txt`, and agenix decrypts it on
+the test host through `bulkhead-agenix-rekey`, with the owner and mode the
+adapter sets. Only the encrypted value reaches the store, and it stays the same
+until the derivation that made it changes.
+
+The test identity is public. Never encrypt a real secret to it. No module
+outside the checks names it, so no fleet host can decrypt with it. A
+credential's generator may name one of `bulkhead.checks.generators`, which
+holds agenix-rekey's `alnum`, `base64`, `hex` and `passphrase`; a fleet with
+its own generators sets the option from a host's `age.generators`. A generator
+that reads other secrets (`dependencies`) cannot run in a build: its credential
+needs a `test` value, or the check fails to evaluate. A flake that pins agenix
+itself points bulkhead's input at it with
+`inputs.bulkhead.inputs.agenix.follows = "agenix"`.
+
 No box can change what bulkhead sets up around it: the fence, the ID map, the
 capability set and the system call filter. A host module that changes a box's
 container or the unit that loads the fence fails evaluation. This repository

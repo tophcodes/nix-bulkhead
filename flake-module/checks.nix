@@ -52,6 +52,31 @@ in {
         the test host evaluates without the rest of the fleet.
       '';
     };
+
+    generators = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.functionTo lib.types.str);
+      default = {
+        alnum = {pkgs, ...}: "${pkgs.pwgen}/bin/pwgen -s 48 1";
+        base64 = {pkgs, ...}: "${pkgs.openssl}/bin/openssl rand -base64 32";
+        hex = {pkgs, ...}: "${pkgs.openssl}/bin/openssl rand -hex 24";
+        passphrase = {pkgs, ...}: "${pkgs.xkcdpass}/bin/xkcdpass --numwords=6 --delimiter=' '";
+      };
+      defaultText = lib.literalMD "agenix-rekey's `alnum`, `base64`, `hex` and `passphrase`";
+      example = lib.literalExpression "self.nixosConfigurations.<host>.config.age.generators";
+      description = ''
+        The generators a credential's `generator.script` names, in the form
+        of agenix-rekey's `age.generators`. The checks run each at build
+        time and encrypt its output to the test identity. The default leaves
+        out `dhparams`, which takes minutes per build, and `ssh-ed25519`,
+        whose comment needs a host name.
+      '';
+    };
+
+    agenix = lib.mkOption {
+      type = lib.types.deferredModule;
+      internal = true;
+      description = "agenix's NixOS module, which decrypts the credentials on the test host.";
+    };
   };
 
   # Declares no edge, so the proxy refuses it every route.
@@ -61,16 +86,82 @@ in {
 
   config.bulkhead.lib = {
     # The test host of the checks as a NixOS module: it runs the boxes in
-    # `present`, each with its host module, with a plain file for every
-    # credential and a bridge for every LAN segment.
+    # `present`, each with its host module, with every credential encrypted
+    # to the test identity and a bridge for every LAN segment.
     checkHost = present: {
       config,
       lib,
       pkgs,
       ...
-    }: {
+    }: let
+      # bulkhead's test-only identity. No module outside the checks names it.
+      identity = ./test-only-age-identity.txt;
+      secrets = config.bulkhead.secrets;
+      tests = lib.concatMapAttrs (_: b: b.testCredentials) config.bulkhead.boxes;
+
+      # The command that prints the value of secret `n`'s generator.
+      generate = n: let
+        inherit (secrets.${n}) generator file;
+        script = generator.script or null;
+        f =
+          if lib.isFunction script
+          then script
+          else cfg.generators.${script} or (throw "credential '${n}' names generator '${toString script}', which bulkhead.checks.generators does not hold");
+      in
+        if (generator.dependencies or []) != []
+        then throw "credential '${n}' has a generator that reads other secrets, which a box check cannot run; give the credential a `test` value"
+        else
+          f {
+            inherit pkgs lib file;
+            name = n;
+            secret = secrets.${n};
+            deps = throw "a box check passes no `deps` to a generator";
+            decrypt = throw "a box check passes no `decrypt` to a generator";
+          };
+
+      # One encrypted file per credential file, so the secrets that name one
+      # file decrypt to one value: a `test` value of one of them, else the
+      # output of a generator, else the stub. The stub is an email address,
+      # which passes a service that validates a login identifier at start,
+      # and also works as a password or token. The plaintext stays in the
+      # build's pipe; only the encrypted file reaches the store.
+      encrypted = lib.mapAttrs (_: names: let
+        test = lib.findFirst (n: tests ? ${n}) null names;
+        generated = lib.findFirst (n: secrets.${n}.generator != null) null names;
+        command =
+          if test != null
+          then "printf %s ${lib.escapeShellArg tests.${test}}"
+          else if generated != null
+          then generate generated
+          else "printf %s test-credential@example.org";
+      in
+        pkgs.runCommand "box-credential-${lib.head names}.age" {nativeBuildInputs = [pkgs.age];} ''
+          ( ${command} ) | age -r "$(age-keygen -y ${identity})" -o "$out"
+        '')
+      (lib.groupBy (n: toString secrets.${n}.file) (lib.attrNames secrets));
+    in {
       imports =
-        cfg.hostModules
+        [
+          cfg.agenix
+          hostModulesOf.bulkhead-agenix-rekey
+          # agenix-rekey's options the adapter sets, inert here: the test
+          # host decrypts what `encrypted` built.
+          {
+            options.age.secrets = lib.mkOption {
+              type = lib.types.attrsOf (lib.types.submodule {
+                options.rekeyFile = lib.mkOption {
+                  type = lib.types.raw;
+                  default = null;
+                };
+                options.generator = lib.mkOption {
+                  type = lib.types.raw;
+                  default = null;
+                };
+              });
+            };
+          }
+        ]
+        ++ cfg.hostModules
         # Plain HTTP on :80, and every route shut to every client but
         # loopback, so only a route's gates admit a box.
         ++ lib.optional cfg.proxy {
@@ -85,26 +176,15 @@ in {
         }
         ++ map (n: hostModulesOf.${n}) present;
 
-      # A test has no key to decrypt with, so each credential is a plain
-      # file at its path, with the owner the backend would give it.
-      bulkhead.secretPath = n: "/run/box-secrets/${n}";
+      # agenix decrypts each credential with the test identity, before any
+      # box starts, with the owner and mode the adapter sets.
+      age.secrets = lib.mapAttrs (_: s: {file = encrypted.${toString s.file};}) secrets;
+      age.identityPaths = ["${identity}"];
 
-      # Every credential holds the same value unless it states its own
-      # `test` value. The value is an email address, which passes a
-      # service that validates a login identifier at start, and also
-      # works as a password or token.
-      systemd.tmpfiles.rules = let
-        tests = lib.concatMapAttrs (_: b: b.testCredentials) config.bulkhead.boxes;
-        orRoot = v:
-          if v == null
-          then "root"
-          else v;
-      in
-        lib.mapAttrsToList (n: s: "f ${s.path} 0400 ${orRoot s.owner} ${orRoot s.group} - ${tests.${n} or "test-credential@example.org"}")
-        config.bulkhead.secrets
+      systemd.tmpfiles.rules =
         # The host directories a pod binds, such as a NAS's shares,
         # writable by every box.
-        ++ map (p: "d ${p} 0777 root root -") (lib.concatMap (b: b.mounts) (lib.attrValues config.bulkhead.boxes))
+        map (p: "d ${p} 0777 root root -") (lib.concatMap (b: b.mounts) (lib.attrValues config.bulkhead.boxes))
         # The devices a pod is handed, as /dev/null under their names.
         ++ map (p: "c ${p} 0666 root root - 1:3") (lib.concatMap (b: b.devices) (lib.attrValues config.bulkhead.boxes))
         # nixos-containers binds both into every box; a host with a

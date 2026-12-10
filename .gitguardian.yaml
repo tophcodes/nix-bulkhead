@@ -1,0 +1,5 @@
+version: 2
+secret:
+  # bulkhead's test-only age identity; see the header of the file.
+  ignored_paths:
+    - flake-module/test-only-age-identity.txt

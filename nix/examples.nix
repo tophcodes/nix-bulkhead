@@ -93,6 +93,25 @@ in {
     # host module (`nixos`) would add it.
     failedWith = module: failed (self.nixosConfigurations.example.extendModules {modules = [module];}).config;
     machineB = (config.bulkhead.lib.placementOf "box-check-b").machine;
+    # A test host with a credential whose generator reads another secret.
+    dependent =
+      (inputs.nixpkgs.lib.nixosSystem {
+        modules = [
+          "${inputs.nixpkgs}/nixos/modules/virtualisation/qemu-vm.nix"
+          (config.bulkhead.lib.checkHost [])
+          {
+            nixpkgs.hostPlatform = "x86_64-linux";
+            system.stateVersion = "26.05";
+            bulkhead.secrets.box-check-dependent = {
+              file = /dev/null;
+              generator = {
+                script = "alnum";
+                dependencies = ["box-check-other"];
+              };
+            };
+          }
+        ];
+      }).config;
   in {
     checks.examples = assert expect "the pod's credential in agenix" host.age.secrets.box-box-check-pod-token {
       rekeyFile = /dev/null;
@@ -151,6 +170,7 @@ in {
         isReadOnly = true;
       };
     }) [];
+    assert expect "a box check of a generator that reads another secret" (builtins.tryEval dependent.age.secrets.box-check-dependent.file.drvPath).success false;
     assert expect "an edge over the LAN" (config.bulkhead.lib.edgeKind "box-check-b" {
       via = "lan";
       service = "box-check-a";
