@@ -5,11 +5,11 @@ host in a box of its own, and checks that the box stays shut.
 
 A box is a NixOS container when nixpkgs packages the application, and a set
 of podman containers from upstream images when it does not. Either way the
-service gets an address of its own, a fixed range of 65536 user IDs, a
-capability set no wider than podman's default, podman's system call filter,
-and its own data directory. The host admits connections to a box from its
-reverse proxy and from services that declare an edge to it, and drops the
-rest.
+service gets an address of its own, a fixed range of 65536 user IDs,
+podman's default capability set (a NixOS container adds the three that
+systemd and its own network need), podman's system call filter, and its own
+data directory. The host admits connections to a box from its reverse proxy
+and from services that declare an edge to it, and drops the rest.
 
 bulkhead comes from a private fleet of four NixOS hosts, where it runs 37
 services. The commit history before the extraction is that fleet's history
