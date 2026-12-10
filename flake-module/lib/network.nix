@@ -41,6 +41,8 @@ in {
       ip = "${pkgs.iproute2}/bin/ip";
       transit = "vi-${machine}";
       transitOf = s: "vt-${lib.removePrefix "vs-" s.port}";
+      # A NixOS box's inside ends: host name to name in the box.
+      renames = {${transit} = "eth0";} // lib.listToAttrs (map (s: lib.nameValuePair (transitOf s) s.inside) segments);
       # Where an inside end lands on creation, and its name there.
       peer = name: host:
         if pod
@@ -66,7 +68,7 @@ in {
       '';
     in {
       inherit inside transit;
-      interfaces = ["${transit}:eth0"] ++ map (s: "${transitOf s}:${s.inside}") segments;
+      interfaces = lib.mapAttrsToList (host: box: "${host}:${box}") renames;
       start = ''
         # Deleting the veth removes both ends at once. `netns del` only
         # drops the name, and the kernel tears down the namespace and its
@@ -90,7 +92,15 @@ in {
             ${ip} link set ${s.port} master ${s.bridge} up
           '')
           segments}
-        ${lib.optionalString pod inside}
+        ${
+          if pod
+          then inside
+          else ''
+            # nspawn refuses a `--network-interface` that udev has not
+            # processed yet ("is not initialized yet").
+            ${pkgs.systemd}/bin/udevadm wait --settle --timeout=30 ${lib.concatMapStringsSep " " (n: "/sys/class/net/${n}") (lib.attrNames renames)}
+          ''
+        }
       '';
       stop = ["-${ip} link del ${veth}"] ++ map (s: "-${ip} link del ${s.port}") segments ++ lib.optional pod "${ip} netns del ${machine}";
     };
