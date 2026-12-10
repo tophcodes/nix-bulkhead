@@ -14,6 +14,10 @@ test:
 box name:
     nix build .#checks.x86_64-linux.box-{{ name }} -L
 
+# run the fence check over every fixture box
+fence:
+    nix build .#checks.x86_64-linux.fence -L
+
 # rewrite the README's example output from the example host
 example-output:
     #!/usr/bin/env bash

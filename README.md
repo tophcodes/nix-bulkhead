@@ -161,13 +161,21 @@ Two adapters translate those options for common tools:
 ## Checks
 
 Every box gets a NixOS VM test, `checks.<system>.box-<service>`. It boots the
-box next to the boxes it reaches and a stranger box without edges, and fails
-when the running box breaks one of the isolation requirements in the
-`service-boxes` specification. A flake that sets `bulkhead.checks.enable =
-false` gets neither the checks nor the stranger box.
+box next to the boxes it reaches, and fails when a part the box brings itself
+breaks a requirement of the `service-boxes` specification: a unit or container
+does not start, a file in the box's layer or data has a foreign owner, a
+confined unit leaves its sandbox, a declared port or edge does not connect, or
+a LAN port does not answer. With `bulkhead.checks.proxy` set, the test also
+runs a box without edges and checks that the proxy refuses it every route. A
+flake that sets `bulkhead.checks.enable = false` gets no checks.
 
-This repository checks its fixtures (`just box box-check-b`) and evaluates a
-host that runs all of them (`just test`).
+No box can change what bulkhead sets up around it: the fence, the ID map, the
+capability set and the system call filter. A host module that changes a box's
+container or the unit that loads the fence fails evaluation. This repository
+probes these parts once, in `checks.<system>.fence` (`just fence`), on fixture
+boxes that cover every variant of a box declaration. It also checks its
+fixtures one by one (`just box box-check-b`) and evaluates a host that runs
+all of them (`just test`).
 
 ## License
 

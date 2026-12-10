@@ -11,7 +11,8 @@
 #
 # box-check-b and box-check-pod bring box-check-a along as their edge's
 # target, box-check-b directly and box-check-pod through the proxy, and the
-# stranger comes with every check.
+# stranger comes with every check, since this repository sets
+# `bulkhead.checks.proxy`. nix/fence.nix runs all of them on one host.
 {lib, ...}: let
   # nginx on 8080, the smallest unit a check can confine, score and connect to.
   fixture = {

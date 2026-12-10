@@ -47,12 +47,14 @@ override and an addition through a list merge alike, with no list of flags
 that count as widening.
 
 For a NixOS box the guarded fields of `containers.<machine>` are
-`privateNetwork`, `hostAddress`, `localAddress`, `extraVeths`, `privateUsers`,
-`extraFlags`, `additionalCapabilities`, `allowedDevices` and `enableTun`. For
-each container of a pod they are `extraOptions`, `privileged`,
-`capabilities`, `networks`, `ports` and `user`, checked on the final entry in
-`virtualisation.oci-containers.containers`, which replaces the check on the
-specs. The host module asserts `ExecStart`, `ExecReload` and `ExecStop` of
+`privateNetwork`, `privateUsers` and `extraFlags`, which carries the box's
+links as `--network-interface` flags, plus `hostAddress`, `localAddress`,
+`extraVeths`, `additionalCapabilities`, `allowedDevices` and `enableTun` at
+the defaults bulkhead leaves them at. For each container of a pod they are
+`extraOptions`, `privileged`, `capabilities`, `networks`, `ports` and `user`,
+checked on the final entry in `virtualisation.oci-containers.containers`. The
+check on the specs stays: it refuses a container that widens itself in the
+box's own declaration, which the comparison takes as bulkhead's value. The host module asserts `ExecStart`, `ExecReload` and `ExecStop` of
 `box-firewall`.
 
 `bindMounts` stays open: a host module binds a host file into a box, as the

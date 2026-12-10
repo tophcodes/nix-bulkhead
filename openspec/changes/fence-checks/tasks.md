@@ -9,27 +9,27 @@
 
 ## 2. The shared test host
 
-- [ ] 2.1 Move the test host's node configuration from `testFor` into a function under `config.bulkhead.lib` that takes the boxes to run, and verify `just box box-check-b` passes unchanged
-- [ ] 2.2 Split `checks.py` into the helpers, `box.py` and `fence.py`, still run together by the box check, and verify `just box box-check-pod` passes
+- [x] 2.1 Move the test host's node configuration from `testFor` into a function under `config.bulkhead.lib` that takes the boxes to run, and verify `just box box-check-b` passes unchanged
+- [x] 2.2 Split `checks.py` into the helpers, `box.py` and `fence.py`, still run together by the box check, and verify `just box box-check-pod` passes
 
 ## 3. The fence check
 
-- [ ] 3.1 Add a repo-local module that defines `checks.<system>.fence` over every fixture and the stranger, running the helpers and `fence.py` once per fixture, and verify `nix build .#checks.x86_64-linux.fence -L` passes
-- [ ] 3.2 Add a `just fence` recipe that builds it
-- [ ] 3.3 Add a second importer to `checks.importer` with the checks on and no boxes, and verify it pins an empty `checks.x86_64-linux`, so no `fence` check reaches an importing flake
+- [x] 3.1 Add a repo-local module that defines `checks.<system>.fence` over every fixture and the stranger, running the helpers and `fence.py` once per fixture, and verify `nix build .#checks.x86_64-linux.fence -L` passes
+- [x] 3.2 Add a `just fence` recipe that builds it
+- [x] 3.3 Add a second importer to `checks.importer` with the checks on and no boxes, and verify it pins an empty `checks.x86_64-linux`, so no `fence` check reaches an importing flake
 
 ## 4. The box check
 
-- [ ] 4.1 Drop the mechanism subtests from the box check's script and the credential subtest entirely, and verify `just box box-check-b`, `box-check-pod` and `box-check-hostids` pass
-- [ ] 4.2 Declare `box-check-stranger` only with `bulkhead.checks.proxy` set, and verify the second importer of `checks.importer` pins no stranger among its services and modules
+- [x] 4.1 Drop the mechanism subtests from the box check's script and the credential subtest entirely, and verify `just box box-check-b`, `box-check-pod` and `box-check-hostids` pass
+- [x] 4.2 Declare `box-check-stranger` only with `bulkhead.checks.proxy` set, and verify the second importer of `checks.importer` pins no stranger among its services and modules
 
 ## 5. Documentation
 
-- [ ] 5.1 Update the README's "Checks" section and the VM test sentence in `docs/security.md` to the split, and verify `prose-check` passes on both
+- [x] 5.1 Update the README's "Checks" section and the VM test sentence in `docs/security.md` to the split, and verify `prose-check` passes on both
 
 ## 6. Integration
 
-- [ ] 6.1 Run `just check` and verify it passes with the fence check and every `box-*` check
+- [x] 6.1 Run `just check` and verify it passes with the fence check and every `box-*` check
 
 ## Workflow follow-up
 

@@ -4,8 +4,10 @@ This page assumes an attacker who runs code inside one box, up to its root
 user, through a flaw in the application or a malicious image. It lists what
 that attacker cannot do, and what stays open: the shared kernel, the hardware,
 resources, the internet and the parts a box shares with its host. The
-`service-boxes` specification lists the binding requirements, and a box's
-VM test checks them on every change.
+`service-boxes` specification lists the binding requirements. bulkhead's
+fence check, a VM test over its fixture boxes, checks the ones bulkhead
+enforces on every change to bulkhead, and a box's own VM test checks the parts
+the box brings itself.
 
 ## What the attacker cannot do
 
