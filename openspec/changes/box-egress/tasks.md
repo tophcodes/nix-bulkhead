@@ -2,22 +2,22 @@
 
 ## 1. The declaration
 
-- [ ] 1.1 Add `internet` (boolean, default `false`) to the service schema next to `tier`, and verify `nix eval` of a fixture's `flake.services.<name>.internet` returns `false`
+- [x] 1.1 Add `internet` (boolean, default `false`) to the service schema next to `tier`, and verify `nix eval` of a fixture's `flake.services.<name>.internet` returns `false`
 
 ## 2. The fence
 
-- [ ] 2.1 Add the set `offline`, the counter `internet` and the drop rule from design.md to the forward chain, and verify the rendered ruleset of a fixture host holds the rule after the private-address drop and before `ip daddr != @addresses accept`
-- [ ] 2.2 Update the "The fence" bullet in the README and the "The internet" gap in `docs/security.md`, and verify `prose-check` passes on both
+- [x] 2.1 Add the set `offline`, the counter `internet` and the drop rule from design.md to the forward chain, and verify the rendered ruleset of a fixture host holds the rule after the private-address drop and before `ip daddr != @addresses accept`
+- [x] 2.2 Update the "The fence" bullet in the README and the "The internet" gap in `docs/security.md`, and verify `prose-check` passes on both
 
 ## 3. The check
 
-- [ ] 3.1 Add the node `internet` at `203.0.113.1` with a TCP listener to the fence check of `fence-checks`, and verify the test host routes to it
-- [ ] 3.2 Probe it from every fixture in `fence.py`, expecting a connection exactly when the fixture declares `internet`, and verify `just fence` passes and fails once the fence rule accepts in place of drop
-- [ ] 3.3 Give one fixture `internet = true` so both outcomes run, and verify both probes appear in the fence check's log
+- [x] 3.1 Add the node `internet` at `203.0.113.1` with a TCP listener to the fence check of `fence-checks`, and verify the test host routes to it
+- [x] 3.2 Probe it from every fixture in `fence.py`, expecting a connection exactly when the fixture declares `internet`, and verify `just fence` passes and fails once the fence rule accepts in place of drop
+- [x] 3.3 Give one fixture `internet = true` so both outcomes run, and verify both probes appear in the fence check's log
 
 ## 4. Integration
 
-- [ ] 4.1 Run `just check` and verify it passes with the fence check and every `box-*` check
+- [x] 4.1 Run `just check` and verify it passes with the fence check and every `box-*` check
 
 ## Workflow follow-up
 

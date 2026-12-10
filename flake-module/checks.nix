@@ -161,11 +161,13 @@ in {
     # A NixOS VM test on checkHost that runs the boxes in `present`. Its
     # script is helpers.py, which boots every box, followed by `script`.
     # Both read PARAMS, the path of a JSON file with the boxes, their ports,
-    # the tools the checks run and `params`.
+    # the tools the checks run and `params`. `nodes` adds machines next to
+    # the test host, which shares their first VLAN.
     checkTest = pkgs: {
       name,
       present,
       params ? {},
+      nodes ? {},
       script,
     }: let
       # The number of each refused call on x86_64, the only system the checks
@@ -212,7 +214,7 @@ in {
     in
       pkgs.testers.runNixOSTest {
         inherit name;
-        nodes.host = checkHost present;
+        nodes = nodes // {host = checkHost present;};
         testScript = {nodes, ...}: let
           file = pkgs.writeText "${name}-params.json" (builtins.toJSON ({
               inherit syscallProbe probeImage;

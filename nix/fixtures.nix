@@ -9,6 +9,8 @@
 # - a pod without a user namespace, with data, a credential and a test
 #   container.
 #
+# box-check-a, the edges' target, is the one box with `internet`.
+#
 # box-check-b and box-check-pod bring box-check-a along as their edge's
 # target, box-check-b directly and box-check-pod through the proxy, and the
 # stranger comes with every check, since this repository sets
@@ -76,6 +78,8 @@ in {
         data = "/var/lib/box-check-a";
       }
       // {
+        # The one fixture that reaches public addresses.
+        internet = true;
         # The pod reaches it through the proxy at this name.
         domain.name = "a.box-check.test";
         # The example host runs it; the box checks' test host skips the

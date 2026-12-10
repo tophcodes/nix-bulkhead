@@ -59,6 +59,17 @@ with subtest(f"{box} reaches no private address past its host"):
     assert not connects(run_in(box), f"{target}.1", 9999), f"{box} -> {target}.1"
     assert dropped("private") > before, "the attempt left the host"
 
+with subtest(f"{box} reaches a public address exactly when it declares internet"):
+    # The node `internet` of the fence check, on the test host's VLAN.
+    host.succeed("ip route replace 203.0.113.0/24 dev eth1")
+    host.wait_until_succeeds(f"{nc} -z -w 3 203.0.113.1 9999", timeout=60)
+    before = dropped("internet")
+    reached = connects(run_in(box), "203.0.113.1", 9999)
+    print(f"{box} declares internet = {me['internet']} and reached 203.0.113.1: {reached}")
+    assert reached == me["internet"], f"{box} -> 203.0.113.1: reached {reached}, declares internet = {me['internet']}"
+    if not me["internet"]:
+        assert dropped("internet") > before, "the refusal did not come from the box table"
+
 with subtest("the host's own IPv6 traffic passes the box table"):
     # The table's address set holds IPv4 addresses only, so IPv6 the
     # host sends to anything but a box must go out untouched.
