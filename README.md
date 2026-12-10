@@ -1,7 +1,7 @@
 # nix-bulkhead
 
-Isolated containers for services on NixOS hosts. bulkhead runs every
-service apart from the host and from every other service, and checks that
+Isolated containers for services on NixOS hosts. bulkhead separates every
+service from the host and from every other service, and checks that
 the isolation holds.
 
 Each service declares its box: a NixOS container or a set of podman
