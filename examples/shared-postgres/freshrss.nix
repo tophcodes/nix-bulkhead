@@ -3,6 +3,8 @@
   flake.boxes.freshrss = {
     domain.name = "rss.example.org";
     ports.http = 8080;
+    # FreshRSS fetches the feeds it subscribes to.
+    internet = true;
     reaches = [
       {
         service = "postgres";

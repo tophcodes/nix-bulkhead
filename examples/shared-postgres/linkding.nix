@@ -3,6 +3,9 @@
   flake.boxes.linkding = {
     domain.name = "links.example.org";
     ports.http = 9090;
+    # linkding fetches the title, description and favicon of each bookmarked
+    # page.
+    internet = true;
     # linkding opens connections to the postgres service's `postgres` port.
     reaches = [
       {
