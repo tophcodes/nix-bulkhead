@@ -13,8 +13,10 @@ of its box, and the postgres box decrypts the same file.
 
 Each password carries an agenix-rekey generator: on a host that imports
 `bulkhead-agenix-rekey`, `agenix generate` writes the files under `secrets/`.
-The example host and the VM tests decrypt nothing, so this directory holds no
-encrypted files and no keys.
+The VM checks run the same generator at build time, encrypt its output to
+bulkhead's test identity and decrypt it on the test host, so linkding's check
+logs in to postgres with the password both boxes decrypted. The example host
+is never activated, so this directory holds no encrypted files and no keys.
 
 `just box postgres`, `just box linkding` and `just box freshrss` boot each box
 in a VM next to the boxes it reaches and check its fence.

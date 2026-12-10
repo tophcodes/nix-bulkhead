@@ -25,8 +25,10 @@
     };
     # The login page answers, and the bookmark table belongs to linkding's
     # database user, which it does only after linkding logged in over its
-    # edge and ran its migrations.
-    test.script = ''
+    # edge and ran its migrations. The password linkding's box decrypted logs
+    # in to postgres, a wrong one does not, and its 48 characters show it
+    # came from `alnum`.
+    test.script = {pkgs, ...}: ''
       box.wait_for_unit("linkding.service")
       as_proxy(f"curl -fsS -o /dev/null http://{box.address}:{box.ports['http']}/login/")
       owner = boxes["postgres"].succeed(
@@ -34,6 +36,13 @@
           "\"select tableowner from pg_tables where tablename = 'bookmarks_bookmark'\""
       ).strip()
       assert owner == "linkding", owner
+
+      env = "set -a; . /run/linkding-env/env; set +a"
+      psql = f"${pkgs.postgresql}/bin/psql -h {boxes['postgres'].address} -p {boxes['postgres'].ports['postgres']} -U linkding -d linkding -tAc 'select 1'"
+      box.succeed(f'{env}; PGPASSWORD="$LD_DB_PASSWORD" {psql}')
+      box.fail(f"PGPASSWORD=wrong {psql}")
+      password = box.succeed(f'{env}; printf %s "$LD_DB_PASSWORD"')
+      assert len(password) == 48, len(password)
     '';
 
     box = {
