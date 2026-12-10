@@ -55,7 +55,7 @@ in {
   };
 
   # Declares no edge, so the proxy refuses it every route.
-  config.flake.boxes = lib.mkIf cfg.enable {
+  config.flake.boxes = lib.mkIf (cfg.enable && cfg.proxy) {
     ${stranger}.box.system.stateVersion = "26.05";
   };
 
