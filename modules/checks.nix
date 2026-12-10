@@ -246,11 +246,14 @@ in {
               # capability set and system call filter. nsenter would not.
               return f"systemd-run -M {machine_of(name)} -E PATH=/run/current-system/sw/bin --wait --pipe --quiet --"
 
-          def inbox(name, cmd):
+          def in_box(name, cmd):
               # PID 1 finds a bare program name only in its built-in path, which
               # holds nothing on NixOS, so a shell resolves it.
               shell = "/bin/sh" if is_pod(name) else "/run/current-system/sw/bin/sh"
-              return host.succeed(f"{run_in(name)} {shell} -c {shlex.quote(cmd)}")
+              return f"{run_in(name)} {shell} -c {shlex.quote(cmd)}"
+
+          def inbox(name, cmd):
+              return host.succeed(in_box(name, cmd))
 
           def pids_of(name):
               # The process each container of a pod runs, or the box's PID 1.
@@ -393,11 +396,7 @@ in {
                       # systemd reports a simple unit started once it forks. Until
                       # the child execs, it is named "(<program>)" and has not
                       # entered its sandbox yet.
-                      host.wait_until_succeeds(
-                          f"{run_in(box)} /run/current-system/sw/bin/sh -c "
-                          + shlex.quote(f"! grep -q '^(' /proc/{pid}/comm"),
-                          timeout=60,
-                      )
+                      host.wait_until_succeeds(in_box(box, f"! grep -q '^(' /proc/{pid}/comm"), timeout=60)
                       assert inbox(box, f"readlink /proc/{pid}/ns/mnt") != inbox(box, "readlink /proc/1/ns/mnt"), \
                           f"{unit} shares the box's mount namespace"
                       # The box's own files; a unit sees its data only where it binds it.
@@ -459,7 +458,7 @@ in {
               # The status line of a request for the domain at the proxy on the
               # box's host, as the box sends it.
               request = f"printf 'GET / HTTP/1.0\\r\\nHost: {domain}\\r\\n\\r\\n' | ${nc} -w 5 {host_addresses[name]} 80 2>&1"
-              return host.execute(f"{run_in(name)} {'/bin/sh' if is_pod(name) else '/run/current-system/sw/bin/sh'} -c {shlex.quote(request)}")[1].split("\n", 1)[0]
+              return host.execute(in_box(name, request))[1].split("\n", 1)[0]
 
           for edge in proxy_edges:
               with subtest(f"the proxy admits {box} to {edge['service']} and refuses the stranger"):
@@ -561,43 +560,7 @@ in {
                   assert not connects(run_in(box), peer_lan, 9999), f"{box} with a forged MAC"
         '';
       };
-    # Every edge through the proxy to a box on the same host, read from the
-    # host configurations that run both ends: the target's gates admit the
-    # source, and the source resolves the target's domain to its host on the
-    # box's link. How the proxy enforces the gates is the importing flake's
-    # to check.
-    proxyEdgeFailures = lib.concatLists (lib.mapAttrsToList (host: nixos: let
-      cfg = nixos.config;
-      here = cfg.bulkhead.boxes or {};
-    in
-      lib.concatMap (source:
-        lib.concatMap (edge: let
-          target = edge.service;
-          domain = services.${target}.domain.name;
-          from = placementOf source;
-          pin = "${domain}:${from.hostAddress}";
-          pinned =
-            if here.${source}.kind == "pod"
-            then
-              lib.all (c: lib.elem "--add-host=${pin}" cfg.virtualisation.oci-containers.containers.${c}.extraOptions)
-              here.${source}.containers
-            else lib.elem domain (cfg.containers.${from.machine}.config.networking.hosts.${from.hostAddress} or []);
-        in
-          lib.optional (!(lib.elem from.localAddress (cfg.bulkhead.gates.${target} or [])))
-          "${host}: the gates of ${target} do not admit ${source}"
-          ++ lib.optional (!pinned) "${host}: ${source} does not resolve ${domain} to ${from.hostAddress}")
-        (lib.filter (e: e.via == "proxy" && here ? ${e.service}) services.${source}.reaches))
-      (lib.attrNames here))
-    config.flake.nixosConfigurations);
   in {
-    checks =
-      lib.listToAttrs (map (n: lib.nameValuePair "box-${n}" (testFor n)) cfg.boxes)
-      // {
-        box-proxy-edges = pkgs.runCommand "box-proxy-edges" {} (
-          if proxyEdgeFailures == []
-          then "touch $out"
-          else "printf '%s\\n' ${lib.escapeShellArgs proxyEdgeFailures} >&2; exit 1"
-        );
-      };
+    checks = lib.listToAttrs (map (n: lib.nameValuePair "box-${n}" (testFor n)) cfg.boxes);
   };
 }

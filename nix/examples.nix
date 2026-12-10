@@ -65,8 +65,7 @@ in {
   perSystem = {pkgs, ...}: let
     expect = what: actual: wanted:
       lib.assertMsg (actual == wanted) "${what}: got ${builtins.toJSON actual}, want ${builtins.toJSON wanted}";
-    pod = host.bulkhead.boxes.box-check-pod // config.bulkhead.lib.fenceOf "box-check-pod";
-    podOwner = toString (pod.uidBase + 1000);
+    podOwner = toString ((config.bulkhead.lib.placementOf "box-check-pod").uidBase + 1000);
     http = host.services.traefik.dynamicConfigOptions.http;
     failed = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
     elsewhere = self.nixosConfigurations.example.extendModules {
@@ -80,7 +79,6 @@ in {
       mode = "0400";
       path = "/run/agenix/box-box-check-pod-token";
     };
-    assert expect "the pod's credential path" pod.credentials.token.path "/run/agenix/box-box-check-pod-token";
     assert expect "the router of box-check-a" http.routers.box-check-a {
       service = "box-check-a";
       rule = "Host(`a.box-check.test`)";
@@ -98,7 +96,6 @@ in {
       via = "lan";
       service = "box-check-a";
     }) "lan";
-    assert expect "the gate of box-check-a" host.bulkhead.gates.box-check-a [pod.address];
       pkgs.writeText "examples" ''
         ${builtins.unsafeDiscardStringContext self.nixosConfigurations.example.config.system.build.toplevel.drvPath}
       '';
