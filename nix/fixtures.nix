@@ -43,6 +43,9 @@ in {
       // {
         # The pod reaches it through the proxy at this name.
         domain.name = "a.box-check.test";
+        # The example host runs it; the box checks' test host skips the
+        # comparison.
+        hosts = ["example"];
       };
     box-check-b = fixture {
       name = "box-check-b";

@@ -18,12 +18,17 @@ Every service SHALL be declared exactly once, as an entry `flake.services.<name>
 
 ### Requirement: Placement follows inclusion
 
-A host SHALL run a boxed service by importing that service's NixOS module, and by nothing else. The service's `hosts` SHALL only tell an edge whether it crosses hosts; it SHALL NOT place the service.
+A host SHALL run a boxed service by importing that service's NixOS module, and by nothing else. The service's `hosts` SHALL only tell an edge whether it crosses hosts; it SHALL NOT place the service. A host that imports a box whose non-empty `hosts` does not list it SHALL fail its evaluation, naming the box and the host.
 
 #### Scenario: Two hosts import one box
 
 - **WHEN** two hosts import `flake.modules.nixos.notes`
 - **THEN** both run the box, each at the address the service's name derives
+
+#### Scenario: A box lists another host
+
+- **WHEN** `notes` declares `hosts = ["alpha"]` and the host `beta` imports `flake.modules.nixos.notes`
+- **THEN** the evaluation of `beta` fails naming `notes` and `beta`
 
 ### Requirement: The importing flake extends the declaration
 

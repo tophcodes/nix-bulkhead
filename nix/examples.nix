@@ -43,6 +43,9 @@ in {
             fsType = "ext4";
           };
 
+          # The host box-check-a lists in its `hosts`.
+          networking.hostName = "example";
+
           networking.useNetworkd = true;
           # The bridge box-check-b and box-check-pod join.
           systemd.network.netdevs.lanseg.netdevConfig = {
@@ -65,6 +68,10 @@ in {
     pod = host.bulkhead.boxes.box-check-pod;
     podOwner = toString (pod.uidBase + 1000);
     http = host.services.traefik.dynamicConfigOptions.http;
+    failed = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
+    elsewhere = self.nixosConfigurations.example.extendModules {
+      modules = [{networking.hostName = lib.mkForce "elsewhere";}];
+    };
   in {
     checks.examples = assert expect "the pod's credential in agenix" host.age.secrets.box-box-check-pod-token {
       rekeyFile = /dev/null;
@@ -80,6 +87,9 @@ in {
       entryPoints = ["websecure"];
       tls.certResolver = "letsencrypt";
     };
+    assert expect "a box on a host its `hosts` does not list" (failed elsewhere.config) [
+      "box 'box-check-a' runs on 'elsewhere', which its `hosts` does not list"
+    ];
     assert expect "an edge to a native service" (config.bulkhead.lib.edgeKind "box-check-b" {
       via = "direct";
       service = "domain-check";

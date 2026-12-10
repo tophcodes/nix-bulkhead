@@ -1141,6 +1141,13 @@ in {
           segments
           ++ [
             {
+              # `hosts` decides whether an edge crosses hosts; importing the
+              # module decides where the box runs. The test host of the box
+              # checks runs boxes of every host.
+              assertion = config.bulkhead.testHost || declared.hosts == [] || lib.elem config.networking.hostName declared.hosts;
+              message = "box '${name}' runs on '${config.networking.hostName}', which its `hosts` does not list";
+            }
+            {
               assertion = lib.length (lib.filter (s: s.gateway != null) segments) <= 1;
               message = "box '${name}' routes the house network through more than one segment; give one of them a `gateway`";
             }
