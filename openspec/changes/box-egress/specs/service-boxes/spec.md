@@ -21,25 +21,21 @@ A box's host SHALL admit the box to the host's resolver, to the proxy and to its
 - **WHEN** a box without `internet` asks the host's resolver for a public name
 - **THEN** the resolver answers, and a connection to the address in the answer is dropped
 
-### Requirement: Every box is checked for isolation
-Every box listed in `bulkhead.checks.boxes`, by default every service with runtime `box`, SHALL have a NixOS VM test `checks.<system>.box-<service>` that runs the box beside the boxes it reaches and a box without edges, and fails when one of the isolation requirements of this specification does not hold. The test host SHALL import the modules in `bulkhead.checks.hostModules`, which declare the importing flake's own options a box's host module sets. A flake that sets `bulkhead.checks.enable = false` SHALL get neither the checks nor the box without edges.
+### Requirement: bulkhead checks its fence on its fixtures
+bulkhead's own flake SHALL have a NixOS VM test `checks.<system>.fence` that runs every fixture box and a box without edges on one host. For each fixture it SHALL fail when one of these requirements does not hold: the box's root maps to its own ID range, the box keeps its capability set, the system call filter refuses what podman refuses, the box reaches its host's resolver and no other port of its host, no private address past its host and no box it declares no edge to, the box reaches a public address exactly when its service declares `internet`, the host drops what the box sends under another address, and on each LAN segment the box reaches what that segment allows and nothing past it. The fixtures SHALL cover a NixOS box, a pod, a pod without a user namespace, a segment with a gateway and a segment without one, and a box with `internet` and one without. A flake that imports bulkhead SHALL NOT get this check.
 
-#### Scenario: A box gains a foreign file owner
-- **WHEN** a file in a box is owned by a host ID outside the box's range
-- **THEN** `checks.x86_64-linux.box-<service>` fails
+#### Scenario: A fence rule admits a host port
+- **WHEN** a change to the fence lets a box connect to a port of its host other than the resolver and the proxy
+- **THEN** `checks.x86_64-linux.fence` fails
+
+#### Scenario: The ID map moves
+- **WHEN** a change maps the root of a fixture box to an ID outside its range
+- **THEN** `checks.x86_64-linux.fence` fails
 
 #### Scenario: A box reaches the internet against its declaration
-- **WHEN** a box without `internet` reaches a host at a public test address, or a box with `internet` does not reach it
-- **THEN** `checks.x86_64-linux.box-<service>` fails
+- **WHEN** a fixture without `internet` reaches a host at a public test address, or a fixture with `internet` does not reach it
+- **THEN** `checks.x86_64-linux.fence` fails
 
-#### Scenario: The proxy is checked
-- **WHEN** `bulkhead.checks.proxy` is set and a box declares an edge through the proxy to another box
-- **THEN** the box's check serves the target through the Traefik adapter, and fails unless the box reaches it and the stranger box does not
-
-#### Scenario: All boxes are checked
-- **WHEN** an operator runs `nix flake check`
-- **THEN** Nix builds every `box-*` check
-
-#### Scenario: A flake turns the checks off
-- **WHEN** an importing flake sets `bulkhead.checks.enable = false`
-- **THEN** it has no `box-*` check, and no `box-check-stranger` in `flake.services` or `flake.modules.nixos`
+#### Scenario: An importing flake's checks
+- **WHEN** a flake imports bulkhead and runs `nix flake check`
+- **THEN** Nix builds no `fence` check for it

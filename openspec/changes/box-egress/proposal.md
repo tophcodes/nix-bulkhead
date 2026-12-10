@@ -15,8 +15,9 @@ outgoing connection.
   addresses, and counts them.
 - Everything else a box reaches stays: the host's resolver, the proxy, its
   edges, cross-host entry points and its LAN segments.
-- The box check runs a host at a public test address and fails when a box
-  without `internet` reaches it, or a box with `internet` does not.
+- bulkhead's fence check runs a host at a public test address and fails when
+  a fixture without `internet` reaches it, or a fixture with `internet` does
+  not. No box check of an importing flake probes it.
 - **BREAKING**: every box loses its outgoing connections to the internet until
   its service declares `internet = true`.
 
@@ -30,14 +31,16 @@ None.
 
 - `service-boxes`: the requirement "A box reaches what an internet client
   reaches" admits public addresses only to a box that declares `internet`; the
-  box check covers both cases.
+  requirement "bulkhead checks its fence on its fixtures", introduced by
+  `fence-checks`, covers both cases.
 
 ## Impact
 
 - The service schema gains `internet`.
 - The fence's forward chain gains a drop rule and a counter for boxes without
   `internet`.
-- The box check gains a second VM at a public test address.
+- bulkhead's fence check gains a second VM at a public test address; the
+  change builds on `fence-checks`.
 - Importing fleets set `internet = true` on every service that opens outgoing
   connections before they update.
 - DNS stays open: the host's resolver answers every name a box asks for, so a

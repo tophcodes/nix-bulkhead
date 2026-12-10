@@ -11,15 +11,15 @@
 
 ## 3. The check
 
-- [ ] 3.1 Add the node `internet` at `203.0.113.1` with a TCP listener to the box check, and verify the test host routes to it
-- [ ] 3.2 Probe it from the box under test and from the stranger box in `checks.py`, expecting a connection exactly when the box declares `internet`, and verify `just box box-check-b` passes and fails once a fixture flips `internet` without the probe's expectation
-- [ ] 3.3 Give one fixture `internet = true` so both outcomes run under `just test`, and verify both probes appear in the test log
+- [ ] 3.1 Add the node `internet` at `203.0.113.1` with a TCP listener to the fence check of `fence-checks`, and verify the test host routes to it
+- [ ] 3.2 Probe it from every fixture in `fence.py`, expecting a connection exactly when the fixture declares `internet`, and verify `just fence` passes and fails once the fence rule accepts in place of drop
+- [ ] 3.3 Give one fixture `internet = true` so both outcomes run, and verify both probes appear in the fence check's log
 
 ## 4. Integration
 
-- [ ] 4.1 Run `just check` and verify it passes with every `box-*` check
+- [ ] 4.1 Run `just check` and verify it passes with the fence check and every `box-*` check
 
 ## Workflow follow-up
 
 - Before deploying into the fleet, find the boxes with outgoing connections per host and declare `internet = true` on their services.
-- Archive `box-sizes` and `box-egress` one after the other, carrying the first one's check scenario into the second one's delta.
+- Archive `fence-checks` first, then this change.

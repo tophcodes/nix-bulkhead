@@ -55,19 +55,25 @@ and proxy goes through the input chain and never meets it.
 Alternatives: a rule per box on its veth repeats what the set says in one
 line, and the counter would need one name per box.
 
-### The check uses a second VM
+### The fence check uses a second VM
 
-A connection to an address of the test host itself goes through the input
-chain and proves nothing about forwarding. The check adds a node `internet`
-at `203.0.113.1` (TEST-NET-3, outside every private range the fence knows),
-on a VLAN shared with the test host, running a TCP listener. The box under
-test dials it, and so does the stranger box, which declares no `internet`.
+Whether a box reaches the internet depends on the fence rule and the box's
+`internet` field, and the box's own content has no say in it. The probe
+therefore runs once in the fence check that `fence-checks` introduces, and
+no box check carries it. A connection to an address of the test host itself
+goes through the input chain and proves nothing about forwarding. The fence
+check adds a node `internet` at `203.0.113.1` (TEST-NET-3, outside every
+private range the fence knows), on a VLAN shared with the test host, running
+a TCP listener. Every fixture dials it, and the check fails unless exactly
+the fixtures that declare `internet` connect.
 
-### Merge with `box-sizes`
+### Builds on `fence-checks`
 
-Both changes modify the requirement "Every box is checked for isolation" and
-each adds a scenario. The change archived second has to carry the other's
-scenario in its delta, or archiving drops it.
+This change adds its scenario to the requirement "bulkhead checks its fence
+on its fixtures", which `fence-checks` introduces, and puts its probe into
+that change's fence script. `fence-checks` is archived first. This change no
+longer touches "Every box is checked for isolation", so it no longer has to
+merge with `box-sizes`.
 
 ## Risks / Trade-offs
 
