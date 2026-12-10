@@ -11,6 +11,13 @@ in {
     # What both forms of a box share: the addresses of its edges, and the host
     # module that registers the box, decrypts its credentials, backs up its
     # data and routes to it.
+    #
+    # `test` is the wrapper's `test` set. `test.script` is Python for the NixOS
+    # test driver, or a function of `{ pkgs, ports, edges }` that returns it;
+    # the box check runs it with `test.timeout` seconds, 600 by default.
+    # `testOverride` is `test.box` of a NixOS box or `test.containers` of a
+    # pod, null where the box sets none. Any other field of `test` fails
+    # evaluation.
     common = {
       name,
       kind,
@@ -18,6 +25,7 @@ in {
       confine ? [],
       hostIds ? null,
       credentials,
+      test ? {},
     }: let
       placement = lib'.placementOf name;
       # Bound out here: the NixOS module below shadows `config` with its own.
@@ -35,13 +43,21 @@ in {
       proxiedBy = lib.filterAttrs (source: edges:
         services.${source}.runtime == "box" && lib.any (e: e.service == name && e.kind == "proxy") edges)
       config.flake.serviceEdges;
-    in {
-      inherit placement declared segments secret slice;
-
-      # The domains this box reaches through the proxy on its host. The box
-      # resolves each to the host's end of its link, where the proxy listens.
-      pinned = lib.unique (map (edge: services.${edge.service}.domain.name) localEdges);
-
+      testFields = [
+        (
+          if kind == "pod"
+          then "containers"
+          else "box"
+        )
+        "script"
+        "timeout"
+      ];
+      # A `test` in the form before it grouped the check's fields, a module or
+      # a function, would otherwise pass unnoticed.
+      checkedTest =
+        if lib.isAttrs test && lib.all (f: lib.elem f testFields) (lib.attrNames test)
+        then test
+        else throw "box '${name}' sets `test` to something other than a set of ${lib.concatStringsSep ", " testFields}; what replaces part of the box in its check goes under `test.${lib.head testFields}`";
       edges = lib.mapAttrs (target: svc:
         lib.mapAttrs (port: _: let
           edge = lib.findFirst (e: e.service == target && e.port == port) null (lib'.edgesOf name);
@@ -61,8 +77,21 @@ in {
           else "${svc.domain.name}:443")
         svc.ports)
       services;
+    in {
+      inherit placement declared segments secret slice edges;
 
-      nixos = {config, ...}: {
+      # The field of `test` that overrides the box in its check, or null.
+      testOverride = checkedTest.${lib.head testFields} or null;
+
+      # The domains this box reaches through the proxy on its host. The box
+      # resolves each to the host's end of its link, where the proxy listens.
+      pinned = lib.unique (map (edge: services.${edge.service}.domain.name) localEdges);
+
+      nixos = {
+        config,
+        pkgs,
+        ...
+      }: {
         imports = [
           lib'.hostModule
           (cfg.boxHostModule {inherit name data;})
@@ -128,6 +157,19 @@ in {
             })
             credentials);
           testCredentials = lib.mapAttrs' (id: c: lib.nameValuePair (secret id) c.test) (lib.filterAttrs (_: c: c.test != null) credentials);
+          test = {
+            script = let
+              s = checkedTest.script or null;
+            in
+              if lib.isFunction s
+              then
+                s {
+                  inherit pkgs edges;
+                  inherit (declared) ports;
+                }
+              else s;
+            timeout = checkedTest.timeout or 600;
+          };
         };
 
         bulkhead.secrets = lib.mapAttrs' (id: c:

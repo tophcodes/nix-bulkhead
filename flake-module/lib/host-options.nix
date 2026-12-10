@@ -141,7 +141,7 @@
         default = false;
         description = ''
           Whether this host is the test host of the box checks, which adds each
-          box's `test` module to the box.
+          box's `test.box` module or `test.containers` to the box.
         '';
       };
 
@@ -206,6 +206,18 @@
             testCredentials = lib.mkOption {
               type = lib.types.attrsOf lib.types.str;
               default = {};
+            };
+            # The service's test snippet, rendered, and the seconds the box
+            # check gives it.
+            test = {
+              script = lib.mkOption {
+                type = lib.types.nullOr lib.types.str;
+                default = null;
+              };
+              timeout = lib.mkOption {
+                type = lib.types.ints.positive;
+                default = 600;
+              };
             };
           };
         });

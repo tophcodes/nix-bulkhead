@@ -37,8 +37,14 @@ in {
     # the ID userId, so files under `data` keep a known owner on the host. A
     # module that runs the service as a dynamic user needs `DynamicUser` off.
     #
-    # `test` is a module the box takes in the box checks only, for a service
-    # that refuses to start without a target the check host does not run.
+    # `test` groups what the box check changes and runs. `test.box` is a
+    # module the box takes in the check only, for a service that refuses to
+    # start without a target the check host does not run. `test.script` is
+    # Python for the NixOS test driver, or a function of
+    # `{ pkgs, ports, edges }` that returns it. The check runs it after its
+    # isolation subtests, with `test.timeout` seconds (600 by default), and
+    # hands it `box`, `boxes`, `host`, `as_proxy` and `subtest`; the README's
+    # "Checks" section describes them.
     #
     # An edge to a service on another host goes to the target's domain on
     # port 443. The host carries it over the tailnet to a cross-host entry
@@ -51,11 +57,11 @@ in {
       confine ? [],
       user ? null,
       nixos ? null,
-      test ? null,
+      test ? {},
       ...
     } @ args: let
       common = lib'.common {
-        inherit name data confine;
+        inherit name data confine test;
         kind = "nixos";
         credentials = lib'.credentialsOf credentials;
       };
@@ -172,7 +178,7 @@ in {
 
             config = {
               imports =
-                lib.optional (test != null && config.bulkhead.testHost) test
+                lib.optional (common.testOverride != null && config.bulkhead.testHost) common.testOverride
                 ++ [
                   box
                   lib'.credentialFiles

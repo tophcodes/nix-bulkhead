@@ -2,10 +2,11 @@
 # behaviour for
 #
 # - a NixOS box with data, an edge, a LAN segment, a confined unit, a
-#   credential with a test value, a test module and a unit that needs the
-#   network during boot;
+#   credential with a test value, a test module, a test script and a unit
+#   that needs the network during boot;
 # - a pod with data, an edge through the proxy, a credential, a segment, a
-#   port below 1024, a host directory and a device;
+#   port below 1024, a host directory, a device and a test script that runs
+#   in one of its containers;
 # - a pod without a user namespace, with data, a credential and a test
 #   container.
 #
@@ -103,7 +104,12 @@ in {
           file = /dev/null;
           test = "box-check-token";
         };
-        test.environment.etc."box-check-test".text = "";
+        test.box.environment.etc."box-check-test".text = "";
+        test.script = ''
+          page = as_proxy(f"curl -fsS http://{box.address}:{box.ports['http']}/")
+          assert page == "box-check-b", page
+          assert box.connects(boxes["box-check-a"], "http")
+        '';
         # network-at-boot connects to box-check-a once, without retry.
         nixos.systemd.services."container@box-check-b".after = ["container@box-check-a.service"];
         box = {
@@ -196,6 +202,10 @@ in {
           extraOptions = ["--device=/dev/box-check-device"];
         };
       };
+      test.script = ''
+        page = box.succeed("wget -qO- http://127.0.0.1/", container="web").strip()
+        assert page == "box-check-pod", page
+      '';
     };
 
     # Runs as its own host user and group, without a user namespace.
@@ -216,7 +226,7 @@ in {
           volumes = ["/var/lib/box-check-hostids:/data"];
         };
       };
-      test = {pkgs, ...}: {
+      test.containers = {pkgs, ...}: {
         web = {
           imageStream = image pkgs "box-check-hostids" (httpd 8080);
           volumes = ["/var/lib/box-check-hostids:/data"];

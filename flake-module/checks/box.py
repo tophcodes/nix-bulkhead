@@ -136,3 +136,92 @@ for seg in me["segments"]:
         assert connects(run_in(box), peer_lan, 9999), f"{box} -> LAN peer {peer_lan}"
         for port in ports[box]:
             assert connects(f"ip netns exec {peer}", seg["address"], port), f"LAN peer -> {box}:{port}"
+
+# The service's test snippet (`test.script`), run last with handles to the
+# boxes the check boots. Each handle method and `as_proxy` spend from one
+# budget of `test.timeout` seconds and raise TimeoutError once it is spent.
+import time
+
+snippet = me["test"]
+proxy_user = params["proxyUser"]
+# Set when the snippet starts.
+deadline = 0.0
+
+def spend(call, cap=None):
+    # Calls `call` with the seconds left, capped by `cap`.
+    over = f"the test of {box} ran past its {snippet['timeout']} seconds"
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError(over)
+    try:
+        return call(max(1, int(remaining if cap is None else min(cap, remaining))))
+    except Exception as e:
+        if time.monotonic() >= deadline:
+            raise TimeoutError(over) from e
+        raise
+
+class Handle:
+    def __init__(self, name):
+        self.name = name
+        self.address = boxes[name]["address"]
+        self.host_address = host_addresses[name]
+        self.ports = params["namedPorts"][name]
+
+    def __repr__(self):
+        return f"<box {self.name}>"
+
+    def command(self, cmd, container=None):
+        if container is None:
+            return in_box(self.name, cmd)
+        if not is_pod(self.name):
+            raise ValueError(f"{self.name} is a NixOS box and runs no container {container!r}")
+        unit = f"box-{self.name}-{container}"
+        if unit not in boxes[self.name]["containers"]:
+            names = [c.removeprefix(f"box-{self.name}-") for c in boxes[self.name]["containers"]]
+            raise ValueError(f"pod {self.name} runs no container {container!r}; it runs {', '.join(names)}")
+        return f"podman exec {unit} sh -c {shlex.quote(cmd)}"
+
+    def succeed(self, cmd, container=None):
+        return spend(lambda t: host.succeed(self.command(cmd, container), timeout=t))
+
+    def fail(self, cmd, container=None):
+        return spend(lambda t: host.fail(self.command(cmd, container), timeout=t))
+
+    def execute(self, cmd, container=None):
+        return spend(lambda t: host.execute(self.command(cmd, container), timeout=t))
+
+    def wait_until_succeeds(self, cmd, timeout=300, container=None):
+        return spend(lambda t: host.wait_until_succeeds(self.command(cmd, container), timeout=t), cap=timeout)
+
+    def wait_for_unit(self, unit):
+        if is_pod(self.name):
+            raise ValueError(f"{self.name} is a pod and runs no systemd units")
+        m = machine_of(self.name)
+        def active(t):
+            state = host.succeed(f"systemctl -M {m} show {shlex.quote(unit)} -p ActiveState --value", timeout=t).strip()
+            if state == "failed":
+                print(host.execute(f"journalctl -M {m} -u {shlex.quote(unit)} -n 30 --no-pager")[1])
+                raise AssertionError(f"{unit} in {self.name} failed")
+            return state == "active"
+        while not spend(active):
+            time.sleep(1)
+
+    def connects(self, target, port):
+        if port not in target.ports:
+            raise KeyError(f"{target.name} declares no port {port!r}; it declares {', '.join(target.ports)}")
+        return spend(lambda _: connects(run_in(self.name), target.address, target.ports[port]))
+
+class Booted(dict):
+    def __missing__(self, name):
+        raise KeyError(f"the check of {box} boots no box {name!r}; it boots {', '.join(sorted(self))}")
+
+def as_proxy(cmd):
+    return spend(lambda t: host.succeed(f"runuser -u {proxy_user} -- sh -c {shlex.quote(cmd)}", timeout=t))
+
+if snippet["script"]:
+    with subtest(f"{box} works"):
+        handles = Booted({name: Handle(name) for name in boxes})
+        deadline = time.monotonic() + snippet["timeout"]
+        with open(snippet["script"]) as f:
+            code = compile(f.read(), snippet["script"], "exec")
+        exec(code, {"host": host, "box": handles[box], "boxes": handles, "as_proxy": as_proxy, "subtest": subtest})

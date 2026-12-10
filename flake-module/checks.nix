@@ -142,7 +142,7 @@ in {
       # which claims every `ve-*` link unless told to leave it alone.
       networking.useNetworkd = true;
 
-      environment.systemPackages = [pkgs.netcat-openbsd pkgs.python3 pkgs.libcap pkgs.nftables];
+      environment.systemPackages = [pkgs.netcat-openbsd pkgs.python3 pkgs.libcap pkgs.nftables pkgs.curl];
       virtualisation = {
         memorySize = 3072;
         cores = 2;
@@ -223,8 +223,24 @@ in {
                 then stranger
                 else null;
               ports = lib.genAttrs present (n: lib.attrValues services.${n}.ports);
+              namedPorts = lib.genAttrs present (n: services.${n}.ports);
               hostAddresses = lib.genAttrs present (n: (placementOf n).hostAddress);
-              boxes = lib.mapAttrs (n: b: b // fenceOf n) nodes.host.bulkhead.boxes;
+              proxyUser = nodes.host.bulkhead.proxy.user;
+              # Each test snippet as a file, so a traceback names its line.
+              boxes = lib.mapAttrs (n: b:
+                b
+                // fenceOf n
+                // {
+                  test =
+                    b.test
+                    // {
+                      script =
+                        if b.test.script == null
+                        then null
+                        else pkgs.writeText "box-${n}-test.py" b.test.script;
+                    };
+                })
+              nodes.host.bulkhead.boxes;
               allowed = {
                 nixos = map lib.toLower keptCapabilities;
                 pod = map lib.toLower podCapabilities;

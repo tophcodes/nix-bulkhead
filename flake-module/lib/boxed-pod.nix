@@ -41,9 +41,11 @@ in {
     # IMAP. The host's user namespace owns that network namespace, so the
     # box's root cannot change the setting.
     #
-    # `test` works like `containers`. Its containers replace those of the
-    # same name in the box checks only, for a service whose ports depend on
-    # data the check host lacks.
+    # `test.containers` works like `containers`. Its containers replace those
+    # of the same name in the box checks only, for a service whose ports
+    # depend on data the check host lacks. `test.script` and `test.timeout`
+    # work as in mkBoxedService; a handle runs a command in one of the pod's
+    # containers with `container = "<name>"`.
     mkBoxedPod = {
       name,
       containers,
@@ -52,12 +54,12 @@ in {
       hostIds ? null,
       lowPorts ? false,
       nixos ? null,
-      test ? null,
+      test ? {},
       ...
     } @ args: let
       creds = lib'.credentialsOf credentials;
       common = lib'.common {
-        inherit name data hostIds;
+        inherit name data hostIds test;
         kind = "pod";
         credentials = creds;
       };
@@ -138,7 +140,7 @@ in {
       }: let
         specs =
           containers {inherit edges pkgs;}
-          // lib.optionalAttrs (test != null && config.bulkhead.testHost) (test {inherit edges pkgs;});
+          // lib.optionalAttrs (common.testOverride != null && config.bulkhead.testHost) (common.testOverride {inherit edges pkgs;});
         network = lib'.boxNetwork pkgs {
           inherit placement segments lowPorts;
           pod = true;
