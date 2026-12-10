@@ -7,14 +7,14 @@
   ...
 }: let
   cfg = config.bulkhead;
+  lib' = cfg.lib;
 in {
   options.bulkhead.lib = lib.mkOption {
     type = lib.types.lazyAttrsOf lib.types.raw;
-    readOnly = true;
     description = "The box runtime's functions, for the importing flake and the checks.";
   };
 
-  config.bulkhead.lib = lib.fix (final: {
+  config.bulkhead.lib = {
     # systemd-nspawn's default capability set (measured on nspawn 260), to
     # which it adds CAP_NET_ADMIN for a container with a network of its own.
     nspawnCapabilities = [
@@ -48,7 +48,7 @@ in {
 
     # What a NixOS container drops of nspawn's default set: all it does not
     # keep.
-    droppedCapabilities = lib.subtractLists final.keptCapabilities final.nspawnCapabilities;
+    droppedCapabilities = lib.subtractLists lib'.keptCapabilities lib'.nspawnCapabilities;
 
     # podman's eleven default capabilities, the whole set a container in a
     # boxed pod holds. The isolation check fails a pod whose containers hold
@@ -74,7 +74,7 @@ in {
     # limits it to the box's own network. The isolation check fails a box
     # whose bounding set holds anything else.
     keptCapabilities =
-      final.podCapabilities
+      lib'.podCapabilities
       ++ [
         "CAP_SYS_ADMIN"
         "CAP_SYS_PTRACE"
@@ -205,7 +205,7 @@ in {
     edgeKind = source: edge:
       if edge.via == "lan"
       then "lan"
-      else if final.edgeCrossesHosts source edge.service
+      else if lib'.edgeCrossesHosts source edge.service
       then "crossHost"
       else if config.flake.services.${edge.service}.runtime != "box"
       then "runtime"
@@ -263,15 +263,15 @@ in {
             domain =
               target.domain.name
               or (throw "box '${source}' reaches '${edge.service}' on another host, which needs a domain for its cross-host entry point");
-            port = final.crossHostPort source edge.service;
+            port = lib'.crossHostPort source edge.service;
             from = let
-              address = final.tailnetOf (lib.head svc.hosts);
+              address = lib'.tailnetOf (lib.head svc.hosts);
             in
               if address == null
               then throw "host '${lib.head svc.hosts}' declares no bulkhead.addresses.tailnet, which the cross-host entry point for ${source} -> ${edge.service} admits"
               else address;
           })
-        (final.edgesOf source))
+        (lib'.edgesOf source))
       config.flake.services);
 
     # The edges from the native services among `names` to boxes, one entry
@@ -286,10 +286,10 @@ in {
           lib.optional (svc.runtime == "nixos" && config.flake.services.${edge.service}.runtime == "box") {
             inherit source;
             target = edge.service;
-            address = (final.placementOf edge.service).localAddress;
+            address = (lib'.placementOf edge.service).localAddress;
             port = edge.number;
           })
-        (final.edgesOf source))
+        (lib'.edgesOf source))
       names;
 
     # Gives a box's data directory to the box before the box starts:
@@ -347,7 +347,7 @@ in {
       });
 
     # The edges `source` declares whose `kind` is among `kinds`.
-    edgesOfKind = source: kinds: lib.filter (edge: lib.elem edge.kind kinds) (final.edgesOf source);
+    edgesOfKind = source: kinds: lib.filter (edge: lib.elem edge.kind kinds) (lib'.edgesOf source);
 
     # The target's `lan` address of an edge over the LAN from `source`, and
     # the number there that leads to the edge's port.
@@ -376,28 +376,28 @@ in {
     # - `lan`, its own `lan` address, one entry per forwarded port: `port` at
     #   the address leads to `target` in the box.
     fenceOf = name: let
-      placement = final.placementOf name;
+      placement = lib'.placementOf name;
       declared = config.flake.services.${name};
     in
       placement
       // {
         address = placement.localAddress;
         reaches = map (edge: {
-          address = (final.placementOf edge.service).localAddress;
+          address = (lib'.placementOf edge.service).localAddress;
           port = edge.number;
-        }) (final.edgesOfKind name ["direct"]);
+        }) (lib'.edgesOfKind name ["direct"]);
         crossHostEntryPoints = map (edge: let
           host = lib.head config.flake.services.${edge.service}.hosts;
-          address = final.tailnetOf host;
+          address = lib'.tailnetOf host;
         in {
           address =
             if address == null
             then throw "box '${name}' reaches '${edge.service}' on '${host}', which declares no bulkhead.addresses.tailnet for the cross-host entry point"
             else address;
-          port = final.crossHostPort name edge.service;
-        }) (final.edgesOfKind name ["crossHost"]);
-        lanEdges = map (final.lanEndpoint name) (final.edgesOfKind name ["lan"]);
-        segments = final.segmentsOf name declared.segments;
+          port = lib'.crossHostPort name edge.service;
+        }) (lib'.edgesOfKind name ["crossHost"]);
+        lanEdges = map (lib'.lanEndpoint name) (lib'.edgesOfKind name ["lan"]);
+        segments = lib'.segmentsOf name declared.segments;
         lan = lib.optionals (declared.lan != null) (lib.mapAttrsToList (port: target: {
             inherit (declared.lan) interface address;
             port = lib.toInt port;
@@ -417,10 +417,10 @@ in {
       ...
     }: let
       # Each box on this host, with what its declaration derives (fenceOf).
-      boxes = lib.mapAttrs (name: b: b // final.fenceOf name) config.bulkhead.boxes;
+      boxes = lib.mapAttrs (name: b: b // lib'.fenceOf name) config.bulkhead.boxes;
       addresses = lib.mapAttrsToList (_: b: b.address) boxes;
       segments = lib.concatMap (b: b.segments) (lib.attrValues boxes);
-      nativeEdges = final.nativeEdges config.bulkhead.nativeServices;
+      nativeEdges = lib'.nativeEdges config.bulkhead.nativeServices;
       # The user a native service's unit runs as, which the output chain
       # matches on. nft resolves the name when it loads the rules.
       unitUser = source: config.systemd.services.${source}.serviceConfig.User or null;
@@ -1071,16 +1071,16 @@ in {
       hostIds ? null,
       credentials,
     }: let
-      placement = final.placementOf name;
+      placement = lib'.placementOf name;
       # Bound out here: the NixOS module below shadows `config` with its own.
       services = config.flake.services;
       declared = services.${name};
-      inherit (final.fenceOf name) segments;
+      inherit (lib'.fenceOf name) segments;
       # The entry of `bulkhead.secrets` that holds credential `id`.
       secret = id: "box-${name}-${id}";
       # The slice of the box's tier (`tier`).
       slice = "box-${declared.tier}.slice";
-      ofKind = final.edgesOfKind name;
+      ofKind = lib'.edgesOfKind name;
       lanEdges = ofKind ["lan"];
       localEdges = ofKind ["proxy"];
       # The edges the proxy on this host carries.
@@ -1098,14 +1098,14 @@ in {
 
       edges = lib.mapAttrs (target: svc:
         lib.mapAttrs (port: _: let
-          edge = lib.findFirst (e: e.service == target && e.port == port) null (final.edgesOf name);
+          edge = lib.findFirst (e: e.service == target && e.port == port) null (lib'.edgesOf name);
         in
           if edge == null
           then throw "box '${name}' reads the address of ${target}:${port} but declares no edge to it; add it to `reaches`"
           else if edge.kind == "lan"
-          then let e = final.lanEndpoint name edge; in "${e.address}:${toString e.port}"
+          then let e = lib'.lanEndpoint name edge; in "${e.address}:${toString e.port}"
           else if edge.kind == "direct"
-          then "${(final.placementOf target).localAddress}:${toString edge.number}"
+          then "${(lib'.placementOf target).localAddress}:${toString edge.number}"
           else if edge.kind == "runtime" && !(lib.elem svc.runtime cfg.proxiedRuntimes)
           then throw "box '${name}' reaches '${target}', which runs on ${svc.runtime} and has no box address"
           else if svc.domain == null
@@ -1119,7 +1119,7 @@ in {
 
       nixos = {config, ...}: {
         imports = [
-          final.hostModule
+          lib'.hostModule
           (cfg.boxHostModule {inherit name data;})
         ];
 
@@ -1130,7 +1130,7 @@ in {
           })
           localEdges
           ++ map (edge: {
-            assertion = final.edgeCrossesHosts name edge.service;
+            assertion = lib'.edgeCrossesHosts name edge.service;
             message = "box '${name}' reaches '${edge.service}' over the LAN, which only an edge to another host does";
           })
           lanEdges
@@ -1176,7 +1176,7 @@ in {
           inherit kind data apps hostIds;
           credentials = lib.optionalAttrs (kind == "pod") (lib.mapAttrs (id: c: {
               inherit (config.bulkhead.secrets.${secret id}) path;
-              owner = final.podOwner placement hostIds c;
+              owner = lib'.podOwner placement hostIds c;
             })
             credentials);
           testCredentials = lib.mapAttrs' (id: c: lib.nameValuePair (secret id) c.test) (lib.filterAttrs (_: c: c.test != null) credentials);
@@ -1288,14 +1288,14 @@ in {
       test ? null,
       ...
     } @ args: let
-      common = final.common {
+      common = lib'.common {
         inherit name data apps;
         kind = "nixos";
-        credentials = final.credentialsOf credentials;
+        credentials = lib'.credentialsOf credentials;
       };
       inherit (common) placement declared edges segments;
     in {
-      service = final.serviceOf final.mkBoxedService args;
+      service = lib'.serviceOf lib'.mkBoxedService args;
 
       nixos = {
         config,
@@ -1316,12 +1316,12 @@ in {
           declared.ports;
 
         systemd.services."container@${placement.machine}" = {
-          preStart = lib.mkIf (data != null) (lib.mkBefore "${final.dataOwner pkgs} ${data} ${toString placement.uidBase}");
+          preStart = lib.mkIf (data != null) (lib.mkBefore "${lib'.dataOwner pkgs} ${data} ${toString placement.uidBase}");
           serviceConfig = {
             # Over the module's machine.slice: a tier slice below it would only
             # divide what machine.slice gets next to system.slice.
             Slice = lib.mkForce common.slice;
-            OOMScoreAdjust = final.oomScoreAdjust.${declared.tier};
+            OOMScoreAdjust = lib'.oomScoreAdjust.${declared.tier};
           };
           # The MAC the host's bridge admits from each LAN link, and the
           # multicast route on the first one, set from the host once the box
@@ -1337,7 +1337,7 @@ in {
                 inbox link set dev ${s.port} up
               '')
               segments}
-            ${final.segmentRoutes "inbox" (s: s.port) placement.hostAddress config.bulkhead.addresses.lan segments}
+            ${lib'.segmentRoutes "inbox" (s: s.port) placement.hostAddress config.bulkhead.addresses.lan segments}
           '');
         };
 
@@ -1368,9 +1368,9 @@ in {
               # The start script copies resolv.conf into the box as host root
               # on every start; nspawn replaces it with a copy in the range.
               "--resolv-conf=replace-host"
-              "--drop-capability=${lib.concatStringsSep "," final.droppedCapabilities}"
+              "--drop-capability=${lib.concatStringsSep "," lib'.droppedCapabilities}"
             ]
-            ++ map (call: "--system-call-filter=~${call}") final.refusedSystemCalls
+            ++ map (call: "--system-call-filter=~${call}") lib'.refusedSystemCalls
             # Bound without an ID mapping: a mapped mount makes the box's root
             # host root for every file on it.
             ++ lib.optional (data != null) "--bind=${data}:${data}"
@@ -1381,7 +1381,7 @@ in {
               lib.optional (test != null && config.bulkhead.testHost) test
               ++ [
                 box
-                final.credentialFiles
+                lib'.credentialFiles
                 ({config, ...}: {
                   # The units that run the service's code see only their own
                   # closure. The CA certificates, the resolver
@@ -1399,15 +1399,15 @@ in {
                     ${placement.hostAddress} = common.pinned;
                   };
 
-                  time.timeZone = lib.mkDefault (final.timeZone hostConfig);
+                  time.timeZone = lib.mkDefault (lib'.timeZone hostConfig);
 
                   users = lib.mkIf (user != null) {
                     users.${user} = {
-                      uid = final.userId;
+                      uid = lib'.userId;
                       group = lib.mkDefault user;
                       isSystemUser = lib.mkDefault true;
                     };
-                    groups.${user}.gid = final.userId;
+                    groups.${user}.gid = lib'.userId;
                   };
 
                   assertions =
@@ -1499,8 +1499,8 @@ in {
       test ? null,
       ...
     } @ args: let
-      creds = final.credentialsOf credentials;
-      common = final.common {
+      creds = lib'.credentialsOf credentials;
+      common = lib'.common {
         inherit name data hostIds;
         kind = "pod";
         credentials = creds;
@@ -1575,7 +1575,7 @@ in {
         fi
       '';
     in {
-      service = final.serviceOf final.mkBoxedPod args;
+      service = lib'.serviceOf lib'.mkBoxedPod args;
 
       nixos = {
         config,
@@ -1672,7 +1672,7 @@ in {
           script = ''
             ${lib.optionalString (data != null) (
               if hostIds == null
-              then "${final.dataOwner pkgs} ${data} ${toString uidBase}"
+              then "${lib'.dataOwner pkgs} ${data} ${toString uidBase}"
               # The box's host user owns its data. A directory another account
               # owns stays untouched, and the box does not start.
               else ''
@@ -1712,7 +1712,7 @@ in {
                 ${ip} -n ${machine} link set ${s.inside} up
               '')
               segments}
-            ${lib.optionalString (segments != []) (final.segmentRoutes "${ip} -n ${machine}" (s: s.inside) hostAddress config.bulkhead.addresses.lan segments)}
+            ${lib.optionalString (segments != []) (lib'.segmentRoutes "${ip} -n ${machine}" (s: s.inside) hostAddress config.bulkhead.addresses.lan segments)}
           '';
           serviceConfig = {
             Type = "oneshot";
@@ -1730,7 +1730,7 @@ in {
               imageFile = null;
               imageStream = null;
               pull = "never";
-              environment = {TZ = final.timeZone config;} // spec.environment or {};
+              environment = {TZ = lib'.timeZone config;} // spec.environment or {};
               volumes =
                 spec.volumes or []
                 ++ lib.mapAttrsToList (id: _: "${config.bulkhead.secrets.${common.secret id}.path}:/run/secrets/${id}:ro") creds;
@@ -1746,7 +1746,7 @@ in {
                 ++ idOptions
                 ++ [
                   "--cgroup-parent=${common.slice}"
-                  "--oom-score-adj=${toString final.oomScoreAdjust.${declared.tier}}"
+                  "--oom-score-adj=${toString lib'.oomScoreAdjust.${declared.tier}}"
                   # Otherwise podman adds the `user` of a container to the
                   # image's /etc/passwd and /etc/group when the image lacks it,
                   # and writes both into the container's layer as host root.
@@ -1763,7 +1763,7 @@ in {
         specs;
 
         bulkhead.secrets = lib.mapAttrs' (id: c: let
-          owner = toString (final.podOwner placement hostIds c);
+          owner = toString (lib'.podOwner placement hostIds c);
         in
           lib.nameValuePair (common.secret id) {
             inherit owner;
@@ -1773,5 +1773,5 @@ in {
         creds;
       };
     };
-  });
+  };
 }
