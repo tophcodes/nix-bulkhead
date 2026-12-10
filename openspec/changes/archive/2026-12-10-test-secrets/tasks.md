@@ -4,7 +4,7 @@
 
 - [x] 1.1 Generate `flake-module/test-only-age-identity.txt` with `age-keygen` and put the TEST ONLY header from design.md above it, and verify `age-keygen -y` reads the file
 - [x] 1.2 Add `.gitguardian.yaml` at the repository root with the snippet from design.md, and verify `ggshield secret scan path flake-module/test-only-age-identity.txt` reports no finding and reports one with the file renamed
-- [ ] 1.3 After the first push, look up the finding in the GitGuardian dashboard if the GitHub app raised one, and resolve it as a test credential
+- [x] 1.3 After the first push, look up the finding in the GitGuardian dashboard if the GitHub app raised one, and resolve it as a test credential
 
 ## 2. Generation at build time
 
