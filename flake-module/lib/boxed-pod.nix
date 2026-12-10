@@ -144,6 +144,57 @@ in {
           pod = true;
           hostLan = config.bulkhead.addresses.lan;
         };
+        entries = lib.mapAttrs' (c: spec:
+          lib.nameValuePair "${unit}-${c}" (builtins.removeAttrs spec ["ready"]
+            // {
+              dependsOn = map (d: "${unit}-${d}") (spec.dependsOn or []);
+              image = image spec;
+              # The unit loads the image itself, see loadImage.
+              imageFile = null;
+              imageStream = null;
+              pull = "never";
+              environment = {TZ = lib'.timeZone config;} // spec.environment or {};
+              volumes =
+                spec.volumes or []
+                ++ lib.mapAttrsToList (id: _: "${config.bulkhead.secrets.${common.secret id}.path}:/run/secrets/${id}:ro") creds;
+              extraOptions =
+                [
+                  "--network=ns:/run/netns/${machine}"
+                  # The host's resolver, at the host's end of the veth pair.
+                  "--dns=${hostAddress}"
+                ]
+                # The domains the box reaches through the proxy on its host,
+                # at the same end of the veth pair.
+                ++ map (d: "--add-host=${d}:${hostAddress}") common.pinned
+                ++ idOptions
+                ++ [
+                  "--cgroup-parent=${common.slice}"
+                  "--oom-score-adj=${toString lib'.oomScoreAdjust.${declared.tier}}"
+                  # Otherwise podman adds a missing `user` to the image's
+                  # /etc/passwd and /etc/group, writing both into the
+                  # container's layer as host root.
+                  "--passwd=false"
+                  # An image's health check runs as a transient systemd unit
+                  # from the first second. It fails while a slow service
+                  # starts, and a switch that finds a failed unit fails the
+                  # deploy. Nothing on the host reads the health status.
+                  "--no-healthcheck"
+                ]
+                ++ spec.extraOptions or [];
+            }))
+        specs;
+        # The fields of a container entry its confinement depends on, as
+        # bulkhead builds them, with oci-containers' defaults for the fields a
+        # spec leaves out. The box's host module may set any other field, such
+        # as `volumes`.
+        confinement = entry: {
+          inherit (entry) extraOptions;
+          privileged = entry.privileged or false;
+          capabilities = entry.capabilities or {};
+          networks = entry.networks or [];
+          ports = entry.ports or [];
+          user = entry.user or null;
+        };
         sources = lib.unique (lib.concatMap (spec: map (v: lib.head (lib.splitString ":" v)) (spec.volumes or [])) (lib.attrValues specs));
         # Directories below `data` that a container mounts. podman refuses to
         # bind a source that does not exist.
@@ -204,6 +255,12 @@ in {
             message = "container '${c}' of box '${name}' sets its own network, ports, user namespace, user, cgroup, capabilities or security options, which the box sets for it";
           })
           specs
+          ++ lib.concatLists (lib.mapAttrsToList (c: _:
+            lib.mapAttrsToList (field: value: {
+              assertion = config.virtualisation.oci-containers.containers."${unit}-${c}".${field} == value;
+              message = "the host module of box '${name}' changes `${field}` of its container '${c}', which bulkhead sets to confine the box";
+            }) (confinement entries."${unit}-${c}"))
+          specs)
           ++ lib.optional (hostIds != null) {
             assertion = hostIds.uid != 0 && hostIds.gid != 0 && (hostIds.reason or "") != "";
             message = "box '${name}' runs without a user namespace, which needs a user and group other than root and a `reason` in `hostIds`";
@@ -250,45 +307,7 @@ in {
           };
         };
 
-        virtualisation.oci-containers.containers = lib.mapAttrs' (c: spec:
-          lib.nameValuePair "${unit}-${c}" (builtins.removeAttrs spec ["ready"]
-            // {
-              dependsOn = map (d: "${unit}-${d}") (spec.dependsOn or []);
-              image = image spec;
-              # The unit loads the image itself, see loadImage.
-              imageFile = null;
-              imageStream = null;
-              pull = "never";
-              environment = {TZ = lib'.timeZone config;} // spec.environment or {};
-              volumes =
-                spec.volumes or []
-                ++ lib.mapAttrsToList (id: _: "${config.bulkhead.secrets.${common.secret id}.path}:/run/secrets/${id}:ro") creds;
-              extraOptions =
-                [
-                  "--network=ns:/run/netns/${machine}"
-                  # The host's resolver, at the host's end of the veth pair.
-                  "--dns=${hostAddress}"
-                ]
-                # The domains the box reaches through the proxy on its host,
-                # at the same end of the veth pair.
-                ++ map (d: "--add-host=${d}:${hostAddress}") common.pinned
-                ++ idOptions
-                ++ [
-                  "--cgroup-parent=${common.slice}"
-                  "--oom-score-adj=${toString lib'.oomScoreAdjust.${declared.tier}}"
-                  # Otherwise podman adds a missing `user` to the image's
-                  # /etc/passwd and /etc/group, writing both into the
-                  # container's layer as host root.
-                  "--passwd=false"
-                  # An image's health check runs as a transient systemd unit
-                  # from the first second. It fails while a slow service
-                  # starts, and a switch that finds a failed unit fails the
-                  # deploy. Nothing on the host reads the health status.
-                  "--no-healthcheck"
-                ]
-                ++ spec.extraOptions or [];
-            }))
-        specs;
+        virtualisation.oci-containers.containers = entries;
 
         bulkhead.secrets = lib.mapAttrs' (id: c: let
           owner = toString (lib'.podOwner placement hostIds c);

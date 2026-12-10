@@ -76,6 +76,47 @@ in {
           pod = false;
           hostLan = config.bulkhead.addresses.lan;
         };
+        # The fields of the box's container its confinement depends on, as
+        # bulkhead builds them. The box's host module may set any other field,
+        # such as `bindMounts`.
+        confinement = {
+          privateNetwork = true;
+
+          # A fixed range, so the box keeps its IDs across restarts and the
+          # files it owns keep their owners. `chown` shifts the box's root
+          # directory into the range on disk. nspawn's default for a fixed
+          # base mounts it ID-mapped instead, where the box's root writes as
+          # host root.
+          privateUsers = placement.uidBase;
+
+          # One flag per element: the container start script splits
+          # extraFlags on spaces.
+          extraFlags =
+            [
+              "--private-users-ownership=chown"
+              # The start script copies resolv.conf into the box as host root
+              # on every start; nspawn replaces it with a copy in the range.
+              "--resolv-conf=replace-host"
+              "--drop-capability=${lib.concatStringsSep "," lib'.droppedCapabilities}"
+            ]
+            ++ map (call: "--system-call-filter=~${call}") lib'.refusedSystemCalls
+            ++ map (i: "--network-interface=${i}") network.interfaces
+            # Bound without an ID mapping: a mapped mount makes the box's root
+            # host root for every file on it.
+            ++ lib.optional (data != null) "--bind=${data}:${data}"
+            ++ lib.mapAttrsToList (id: _: "--load-credential=${id}:${config.bulkhead.secrets.${common.secret id}.path}") credentials;
+        };
+        # Fields bulkhead leaves at nixos-containers' defaults: the box's
+        # links come from boxNetwork alone, its capabilities and devices from
+        # nspawn's defaults minus the dropped ones.
+        unset = {
+          hostAddress = null;
+          localAddress = null;
+          extraVeths = {};
+          additionalCapabilities = [];
+          allowedDevices = [];
+          enableTun = false;
+        };
       in {
         imports = [common.nixos] ++ lib.optional (nixos != null) nixos;
 
@@ -84,7 +125,11 @@ in {
             assertion = number >= 1024;
             message = "box '${name}' declares port '${port}' as ${toString number}; a NixOS box listens on 1024 or above, since its confined units cannot bind lower";
           })
-          declared.ports;
+          declared.ports
+          ++ lib.mapAttrsToList (field: value: {
+            assertion = config.containers.${placement.machine}.${field} == value;
+            message = "the host module of box '${name}' changes `${field}` of its container, which bulkhead sets to confine the box";
+          }) (confinement // unset);
 
         # The box's links (boxNetwork), complete before nspawn starts. nspawn
         # moves the inside ends into the box and back to the host when the
@@ -120,103 +165,80 @@ in {
           };
         };
 
-        containers.${placement.machine} = {
-          autoStart = true;
-          privateNetwork = true;
+        containers.${placement.machine} =
+          confinement
+          // {
+            autoStart = true;
 
-          # A fixed range, so the box keeps its IDs across restarts and the
-          # files it owns keep their owners. `chown` shifts the box's root
-          # directory into the range on disk. nspawn's default for a fixed
-          # base mounts it ID-mapped instead, where the box's root writes as
-          # host root.
-          privateUsers = placement.uidBase;
+            config = {
+              imports =
+                lib.optional (test != null && config.bulkhead.testHost) test
+                ++ [
+                  box
+                  lib'.credentialFiles
+                  ({config, ...}: {
+                    # A confined unit sees only its own closure, so it gets the
+                    # CA certificates, resolv.conf and the hosts file bound in,
+                    # plus the variables common TLS stacks read certificates from.
+                    systemd.services = lib.genAttrs confine (_: {
+                      confinement.enable = true;
+                      confinement.packages = [pkgs.cacert];
+                      environment = lib.genAttrs ["SSL_CERT_FILE" "NODE_EXTRA_CA_CERTS" "REQUESTS_CA_BUNDLE"] (_: lib.mkDefault caBundle);
+                      serviceConfig.BindReadOnlyPaths = ["/etc/resolv.conf" "/etc/hosts"];
+                    });
 
-          # One flag per element: the container start script splits
-          # extraFlags on spaces.
-          extraFlags =
-            [
-              "--private-users-ownership=chown"
-              # The start script copies resolv.conf into the box as host root
-              # on every start; nspawn replaces it with a copy in the range.
-              "--resolv-conf=replace-host"
-              "--drop-capability=${lib.concatStringsSep "," lib'.droppedCapabilities}"
-            ]
-            ++ map (call: "--system-call-filter=~${call}") lib'.refusedSystemCalls
-            ++ map (i: "--network-interface=${i}") network.interfaces
-            # Bound without an ID mapping: a mapped mount makes the box's root
-            # host root for every file on it.
-            ++ lib.optional (data != null) "--bind=${data}:${data}"
-            ++ lib.mapAttrsToList (id: _: "--load-credential=${id}:${config.bulkhead.secrets.${common.secret id}.path}") credentials;
-
-          config = {
-            imports =
-              lib.optional (test != null && config.bulkhead.testHost) test
-              ++ [
-                box
-                lib'.credentialFiles
-                ({config, ...}: {
-                  # A confined unit sees only its own closure, so it gets the
-                  # CA certificates, resolv.conf and the hosts file bound in,
-                  # plus the variables common TLS stacks read certificates from.
-                  systemd.services = lib.genAttrs confine (_: {
-                    confinement.enable = true;
-                    confinement.packages = [pkgs.cacert];
-                    environment = lib.genAttrs ["SSL_CERT_FILE" "NODE_EXTRA_CA_CERTS" "REQUESTS_CA_BUNDLE"] (_: lib.mkDefault caBundle);
-                    serviceConfig.BindReadOnlyPaths = ["/etc/resolv.conf" "/etc/hosts"];
-                  });
-
-                  networking.hosts = lib.optionalAttrs (common.pinned != []) {
-                    ${placement.hostAddress} = common.pinned;
-                  };
-
-                  time.timeZone = lib.mkDefault (lib'.timeZone hostConfig);
-
-                  users = lib.mkIf (user != null) {
-                    users.${user} = {
-                      uid = lib'.userId;
-                      group = lib.mkDefault user;
-                      isSystemUser = lib.mkDefault true;
+                    networking.hosts = lib.optionalAttrs (common.pinned != []) {
+                      ${placement.hostAddress} = common.pinned;
                     };
-                    groups.${user}.gid = lib'.userId;
-                  };
 
-                  assertions =
-                    map (unit: {
-                      assertion = config.systemd.services.${unit}.serviceConfig ? ExecStart || config.systemd.services.${unit}.script != "";
-                      message = "box '${name}' lists '${unit}' in `confine`, but the box runs no such unit";
-                    })
-                    confine;
-                })
-              ];
-            _module.args = {
-              inherit edges;
-              inherit (declared) ports;
-            };
-            # Evaluation per box: 0.6 s and 190 MB with the host's package
-            # set, 1.9 s and 420 MB with its own.
-            nixpkgs.pkgs = pkgs;
-            networking.firewall.allowedTCPPorts = lib.attrValues declared.ports;
-            # The box's addresses and routes on the links nspawn moved in,
-            # before any unit with default dependencies starts. A move into
-            # another namespace drops an interface's addresses.
-            systemd.services.box-network = {
-              description = "Addresses and routes of the box";
-              unitConfig.DefaultDependencies = false;
-              wantedBy = ["sysinit.target"];
-              before = ["sysinit.target" "network-pre.target"];
-              serviceConfig = {
-                Type = "oneshot";
-                RemainAfterExit = true;
+                    time.timeZone = lib.mkDefault (lib'.timeZone hostConfig);
+
+                    users = lib.mkIf (user != null) {
+                      users.${user} = {
+                        uid = lib'.userId;
+                        group = lib.mkDefault user;
+                        isSystemUser = lib.mkDefault true;
+                      };
+                      groups.${user}.gid = lib'.userId;
+                    };
+
+                    assertions =
+                      map (unit: {
+                        assertion = config.systemd.services.${unit}.serviceConfig ? ExecStart || config.systemd.services.${unit}.script != "";
+                        message = "box '${name}' lists '${unit}' in `confine`, but the box runs no such unit";
+                      })
+                      confine;
+                  })
+                ];
+              _module.args = {
+                inherit edges;
+                inherit (declared) ports;
               };
-              script = network.inside;
+              # Evaluation per box: 0.6 s and 190 MB with the host's package
+              # set, 1.9 s and 420 MB with its own.
+              nixpkgs.pkgs = pkgs;
+              networking.firewall.allowedTCPPorts = lib.attrValues declared.ports;
+              # The box's addresses and routes on the links nspawn moved in,
+              # before any unit with default dependencies starts. A move into
+              # another namespace drops an interface's addresses.
+              systemd.services.box-network = {
+                description = "Addresses and routes of the box";
+                unitConfig.DefaultDependencies = false;
+                wantedBy = ["sysinit.target"];
+                before = ["sysinit.target" "network-pre.target"];
+                serviceConfig = {
+                  Type = "oneshot";
+                  RemainAfterExit = true;
+                };
+                script = network.inside;
+              };
+              # The host's resolver, at the host's end of the veth pair. The
+              # host's own resolv.conf names resolvers on the host's loopback,
+              # which the box does not share.
+              networking.useHostResolvConf = false;
+              networking.nameservers = [placement.hostAddress];
             };
-            # The host's resolver, at the host's end of the veth pair. The
-            # host's own resolv.conf names resolvers on the host's loopback,
-            # which the box does not share.
-            networking.useHostResolvConf = false;
-            networking.nameservers = [placement.hostAddress];
           };
-        };
       };
     };
 

@@ -89,6 +89,10 @@ in {
     elsewhere = self.nixosConfigurations.example.extendModules {
       modules = [{networking.hostName = lib.mkForce "elsewhere";}];
     };
+    # The failed assertions of the example host with `module` added, as a box's
+    # host module (`nixos`) would add it.
+    failedWith = module: failed (self.nixosConfigurations.example.extendModules {modules = [module];}).config;
+    machineB = (config.bulkhead.lib.placementOf "box-check-b").machine;
   in {
     checks.examples = assert expect "the pod's credential in agenix" host.age.secrets.box-box-check-pod-token {
       rekeyFile = /dev/null;
@@ -126,6 +130,27 @@ in {
         target = 8080;
       }
     ];
+    assert expect "a host module that adds a capability to a NixOS box" (failedWith {
+      containers.${machineB}.additionalCapabilities = ["CAP_SYS_MODULE"];
+    }) [
+      "the host module of box 'box-check-b' changes `additionalCapabilities` of its container, which bulkhead sets to confine the box"
+    ];
+    assert expect "a host module that widens a pod container" (failedWith {
+      virtualisation.oci-containers.containers.box-box-check-pod-web.extraOptions = ["--security-opt=seccomp=unconfined"];
+    }) [
+      "the host module of box 'box-check-pod' changes `extraOptions` of its container 'web', which bulkhead sets to confine the box"
+    ];
+    assert expect "a module that replaces the fence" (failedWith {
+      systemd.services.box-firewall.serviceConfig.ExecStart = lib.mkForce "/run/current-system/sw/bin/true";
+    }) [
+      "a module changes `ExecStart` of box-firewall.service, which loads the boxes' fence"
+    ];
+    assert expect "a host module that binds a host file into a NixOS box" (failedWith {
+      containers.${machineB}.bindMounts."/etc/box-check-bound" = {
+        hostPath = "/etc/hostname";
+        isReadOnly = true;
+      };
+    }) [];
     assert expect "an edge over the LAN" (config.bulkhead.lib.edgeKind "box-check-b" {
       via = "lan";
       service = "box-check-a";

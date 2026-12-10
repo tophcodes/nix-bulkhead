@@ -22,6 +22,12 @@ in {
         inherit pkgs boxes segments nativeEdges unitUser;
         proxyUser = config.bulkhead.proxy.user;
       };
+      # The commands of the unit that loads the fence.
+      firewallCommands = {
+        ExecStart = "${pkgs.nftables}/bin/nft -f ${rules}";
+        ExecReload = "${pkgs.nftables}/bin/nft -f ${rules}";
+        ExecStop = "${pkgs.nftables}/bin/nft destroy table inet boxes";
+      };
     in {
       key = "bulkhead.hostModule";
       imports = [lib'.hostOptions];
@@ -64,7 +70,12 @@ in {
               message = "native service '${e.source}' reaches box '${e.target}'; its unit '${e.source}.service' needs a static User= for the box firewall to match on";
             }
           ])
-          nativeEdges;
+          nativeEdges
+          ++ lib.mapAttrsToList (field: value: {
+            assertion = config.systemd.services.box-firewall.serviceConfig.${field} == value;
+            message = "a module changes `${field}` of box-firewall.service, which loads the boxes' fence";
+          })
+          firewallCommands;
 
         # Every box unit requires it, so no box starts unfenced, and a failed
         # load keeps them all down.
@@ -75,13 +86,12 @@ in {
           wantedBy = ["multi-user.target"];
           # Reloaded in place, so the boxes stay fenced while the rules change.
           reloadTriggers = [rules];
-          serviceConfig = {
-            Type = "oneshot";
-            RemainAfterExit = true;
-            ExecStart = "${pkgs.nftables}/bin/nft -f ${rules}";
-            ExecReload = "${pkgs.nftables}/bin/nft -f ${rules}";
-            ExecStop = "${pkgs.nftables}/bin/nft destroy table inet boxes";
-          };
+          serviceConfig =
+            {
+              Type = "oneshot";
+              RemainAfterExit = true;
+            }
+            // firewallCommands;
         };
 
         # The priority tiers (`tier`). The host weighs a box as one group, so

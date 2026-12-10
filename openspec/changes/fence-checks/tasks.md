@@ -2,10 +2,10 @@
 
 ## 1. The assertions
 
-- [ ] 1.1 Assert the guarded fields of `containers.<machine>` in the NixOS box module against the values it builds, and verify the example host evaluates and fails once a fixture's `nixos` adds `additionalCapabilities`
-- [ ] 1.2 Assert the guarded fields of each final `virtualisation.oci-containers.containers` entry of a pod in place of the check on the specs, and verify `just test` fails once a fixture's `nixos` appends `--security-opt=seccomp=unconfined`
-- [ ] 1.3 Assert the commands of `box-firewall` in the host module, and verify `just test` fails once a module overrides its `ExecStart`
-- [ ] 1.4 Verify a fixture's `nixos` that binds a host file read-only through `bindMounts` still evaluates
+- [x] 1.1 Assert the guarded fields of `containers.<machine>` in the NixOS box module against the values it builds, and verify the example host evaluates and fails once a fixture's `nixos` adds `additionalCapabilities`
+- [x] 1.2 Assert the guarded fields of each final `virtualisation.oci-containers.containers` entry of a pod in place of the check on the specs, and verify `just test` fails once a fixture's `nixos` appends `--security-opt=seccomp=unconfined`
+- [x] 1.3 Assert the commands of `box-firewall` in the host module, and verify `just test` fails once a module overrides its `ExecStart`
+- [x] 1.4 Verify a fixture's `nixos` that binds a host file read-only through `bindMounts` still evaluates
 
 ## 2. The shared test host
 
