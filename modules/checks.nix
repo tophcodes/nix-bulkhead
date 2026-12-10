@@ -17,6 +17,16 @@
   stranger = "box-check-stranger";
 in {
   options.bulkhead.checks = {
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Whether the flake gets an isolation check per box. The checks need a
+        box without edges, `${stranger}`, which they declare in
+        `flake.boxes`.
+      '';
+    };
+
     boxes = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = lib.filter (n: n != stranger) (lib.attrNames (lib.filterAttrs (_: svc: svc.runtime == "box") services));
@@ -48,7 +58,9 @@ in {
   };
 
   # Declares no edge, so every port it tries must be refused.
-  config.flake.boxes.${stranger}.box.system.stateVersion = "26.05";
+  config.flake.boxes = lib.mkIf cfg.enable {
+    ${stranger}.box.system.stateVersion = "26.05";
+  };
 
   config.perSystem = {pkgs, ...}: let
     # The number of each refused call on x86_64, the only system the checks
@@ -561,6 +573,6 @@ in {
         '';
       };
   in {
-    checks = lib.listToAttrs (map (n: lib.nameValuePair "box-${n}" (testFor n)) cfg.boxes);
+    checks = lib.mkIf cfg.enable (lib.listToAttrs (map (n: lib.nameValuePair "box-${n}" (testFor n)) cfg.boxes));
   };
 }

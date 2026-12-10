@@ -242,7 +242,7 @@ A host that imports `bulkhead-agenix-rekey` SHALL decrypt every entry of `bulkhe
 - **THEN** agenix decrypts `box-<service>-token` owned by the host ID the pod's UID 1000 maps to, with mode 0400
 
 ### Requirement: Every box is checked for isolation
-Every box listed in `bulkhead.checks.boxes`, by default every service with runtime `box`, SHALL have a NixOS VM test `checks.<system>.box-<service>` that runs the box beside the boxes it reaches and a box without edges, and fails when one of the isolation requirements above does not hold.
+Every box listed in `bulkhead.checks.boxes`, by default every service with runtime `box`, SHALL have a NixOS VM test `checks.<system>.box-<service>` that runs the box beside the boxes it reaches and a box without edges, and fails when one of the isolation requirements above does not hold. The test host SHALL import the modules in `bulkhead.checks.hostModules`, which declare the importing flake's own options a box's host module sets. A flake that sets `bulkhead.checks.enable = false` SHALL get neither the checks nor the box without edges.
 
 #### Scenario: A box gains a foreign file owner
 - **WHEN** a file in a box is owned by a host ID outside the box's range
@@ -255,3 +255,7 @@ Every box listed in `bulkhead.checks.boxes`, by default every service with runti
 #### Scenario: All boxes are checked
 - **WHEN** an operator runs `nix flake check`
 - **THEN** Nix builds every `box-*` check
+
+#### Scenario: A flake turns the checks off
+- **WHEN** an importing flake sets `bulkhead.checks.enable = false`
+- **THEN** it has no `box-*` check, and no `box-check-stranger` in `flake.services` or `flake.modules.nixos`
