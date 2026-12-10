@@ -757,12 +757,6 @@ in {
               type = lib.types.listOf lib.types.str;
               default = [];
             };
-            # The units of `apps` that run without confinement, each with the
-            # reason it states.
-            unconfined = lib.mkOption {
-              type = lib.types.attrsOf lib.types.str;
-              default = {};
-            };
             # A pod's container names and the decrypted file of each credential
             # with the host UID that owns it, for the isolation check.
             containers = lib.mkOption {
@@ -1066,7 +1060,6 @@ in {
       kind,
       data,
       apps ? [],
-      unconfined ? {},
       hostIds ? null,
       credentials,
     }: let
@@ -1171,7 +1164,7 @@ in {
         };
 
         bulkhead.boxes.${name} = {
-          inherit kind data apps unconfined hostIds;
+          inherit kind data apps hostIds;
           credentials = lib.optionalAttrs (kind == "pod") (lib.mapAttrs (id: c: {
               inherit (config.bulkhead.secrets.${secret id}) path;
               owner = final.podOwner placement hostIds c;
@@ -1255,7 +1248,7 @@ in {
     # `apps` names the units in the box that run the service's code. The
     # wrapper runs each under systemd's confinement, so it sees only the store
     # paths of its own closure, the CA certificates and the box's resolver
-    # configuration. `unconfined.<unit>` exempts one of them and states why.
+    # configuration.
     #
     # `user`, when given, names the system user and group the service runs
     # as. The box gives both the ID userId, so the files the service writes
@@ -1280,19 +1273,17 @@ in {
       data ? null,
       credentials ? {},
       apps ? [],
-      unconfined ? {},
       user ? null,
       nixos ? null,
       test ? null,
       ...
     } @ args: let
       common = final.common {
-        inherit name data apps unconfined;
+        inherit name data apps;
         kind = "nixos";
         credentials = final.credentialsOf credentials;
       };
       inherit (common) placement declared edges segments;
-      confined = lib.subtractLists (lib.attrNames unconfined) apps;
     in {
       service = final.serviceOf final.mkBoxedService args;
 
@@ -1387,7 +1378,7 @@ in {
                   # configuration and the hosts file sit outside of it, so each
                   # unit gets them, with the variables the common TLS stacks
                   # read the certificates from.
-                  systemd.services = lib.genAttrs confined (_: {
+                  systemd.services = lib.genAttrs apps (_: {
                     confinement.enable = true;
                     confinement.packages = [pkgs.cacert];
                     environment = lib.genAttrs ["SSL_CERT_FILE" "NODE_EXTRA_CA_CERTS" "REQUESTS_CA_BUNDLE"] (_: lib.mkDefault caBundle);
@@ -1414,11 +1405,7 @@ in {
                       assertion = config.systemd.services.${unit}.serviceConfig ? ExecStart || config.systemd.services.${unit}.script != "";
                       message = "box '${name}' lists '${unit}' in `apps`, but the box runs no such unit";
                     })
-                    apps
-                    ++ map (unit: {
-                      assertion = lib.elem unit apps;
-                      message = "box '${name}' exempts '${unit}' in `unconfined`, which is not in `apps`";
-                    }) (lib.attrNames unconfined);
+                    apps;
                 })
               ];
             _module.args = {
