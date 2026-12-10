@@ -15,21 +15,6 @@
   hostModulesOf = config.flake.modules.nixos;
   cfg = config.bulkhead.checks;
   stranger = "box-check-stranger";
-
-  # x86_64 numbers, the only system the checks run on.
-  syscallNumbers = {
-    add_key = 248;
-    request_key = 249;
-    migrate_pages = 256;
-    vmsplice = 278;
-    move_pages = 279;
-    kcmp = 312;
-    userfaultfd = 323;
-    io_pgetevents = 333;
-    io_uring_setup = 425;
-    io_uring_enter = 426;
-    io_uring_register = 427;
-  };
 in {
   options.bulkhead.checks = {
     boxes = lib.mkOption {
@@ -66,13 +51,29 @@ in {
   config.flake.boxes.${stranger}.box.system.stateVersion = "26.05";
 
   config.perSystem = {pkgs, ...}: let
+    # The number of each refused call on x86_64, the only system the checks
+    # run on.
+    syscallNumbers = pkgs.runCommand "box-syscall-numbers.json" {nativeBuildInputs = [pkgs.libseccomp];} ''
+      sep="{"
+      for call in ${lib.escapeShellArgs refusedSystemCalls}; do
+        number=$(scmp_sys_resolver -a x86_64 "$call")
+        if [ "$number" -lt 0 ]; then
+          echo "x86_64 has no system call $call" >&2
+          exit 1
+        fi
+        printf '%s"%s": %s' "$sep" "$call" "$number" >>"$out"
+        sep=", "
+      done
+      echo "}" >>"$out"
+    '';
+
     # Each refused call, made with no arguments. Outside a box most of them
     # fail with EFAULT, EINVAL or ENOSYS; in a NixOS box every one must fail
     # with EPERM, nspawn's answer, and in a pod with EPERM or ENOSYS, podman's.
     syscallProbe = pkgs.writeText "box-syscall-probe.py" ''
       import ctypes, json
       libc = ctypes.CDLL(None, use_errno=True)
-      calls = json.loads('${builtins.toJSON (lib.genAttrs refusedSystemCalls (call: syscallNumbers.${call}))}')
+      calls = json.load(open("${syscallNumbers}"))
       out = {}
       for name, number in calls.items():
           ctypes.set_errno(0)
