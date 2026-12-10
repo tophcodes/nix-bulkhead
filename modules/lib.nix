@@ -1214,6 +1214,12 @@ in {
       };
     };
 
+    # The service declaration among the arguments of a box wrapper `mk`: each
+    # one the wrapper does not take itself.
+    serviceOf = mk: args:
+      builtins.removeAttrs args (lib.attrNames (lib.functionArgs mk))
+      // {runtime = "box";};
+
     # Both halves of a service that runs in a NixOS container: `.service` is
     # the declaration, `.nixos` the module a host imports to run the box and
     # route to it.
@@ -1283,9 +1289,7 @@ in {
       inherit (common) placement declared edges segments;
       confined = lib.subtractLists (lib.attrNames unconfined) apps;
     in {
-      service =
-        builtins.removeAttrs args ["name" "box" "data" "credentials" "apps" "unconfined" "user" "nixos" "test"]
-        // {runtime = "box";};
+      service = final.serviceOf final.mkBoxedService args;
 
       nixos = {
         config,
@@ -1572,9 +1576,7 @@ in {
         fi
       '';
     in {
-      service =
-        builtins.removeAttrs args ["name" "containers" "data" "credentials" "hostIds" "lowPorts" "nixos" "test"]
-        // {runtime = "box";};
+      service = final.serviceOf final.mkBoxedPod args;
 
       nixos = {
         config,
