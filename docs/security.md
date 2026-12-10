@@ -40,13 +40,24 @@ the files of the box's other units.
 
 ## What stays open
 
-### The shared kernel
+The open points fall into three groups. The first group stays open under
+every container runtime, Docker, Kubernetes and Nomad included. The second
+group consists of trade-offs bulkhead makes on purpose, each one visible in
+a declaration or in this page. The third group holds gaps a box could close
+and does not yet.
 
-Every box runs on its host's kernel. The user namespace, the capability set
-and the system call filter shrink the kernel code a box reaches, and a bug in
-the remaining code gives the attacker the host, and with it every box.
+Measured against services that run directly on the host, a box takes away
+the usual path of an attack: a compromised web application that reads the
+shared database through localhost, scans the LAN, and opens the files of
+services under neighbouring user IDs.
 
-Two parts of that code are larger than for an ordinary process:
+### Open under every container runtime
+
+**The shared kernel.** Every box runs on its host's kernel. The user
+namespace, the capability set and the system call filter shrink the kernel
+surface available to a box. A bug in the kernel code a box can still call
+gives the attacker the host, and with it every box. Two parts of that surface
+are larger than for an ordinary process:
 
 - A NixOS container holds `CAP_SYS_ADMIN` and `CAP_NET_ADMIN` in its user
   namespace. That opens mount, nf_tables and other namespace-scoped kernel
@@ -58,47 +69,47 @@ Two parts of that code are larger than for an ordinary process:
 A VM per service, as microvm.nix runs it, closes this hole at the cost of a
 kernel and its memory per service.
 
-### Hardware
+**Hardware.** Boxes share CPU cores, caches and memory. Side channels in the
+Spectre family read across that boundary; the kernel's mitigations apply, and
+a box adds none. A VM narrows this channel without closing it.
 
-Boxes share CPU cores, caches and memory. Side channels in the Spectre
-family read across that boundary; the kernel's mitigations apply, and a box
-adds none. A VM narrows this channel without closing it.
+**Root on the host.** The host decrypts every secret and holds every box's
+files. Root on the host reads all of them.
 
-### Resources
+**Inside one box.** The attacker owns the whole box: its application, its
+database, its data directory and its secrets. bulkhead separates services
+from each other and leaves the processes inside one service unseparated,
+except for units in `confine`.
 
-The priority tiers set CPU and I/O weights and an OOM score. They set no
-upper bound. A box can fill its host's memory until the OOM killer picks a
-victim, fill the file system that holds its data directory, start processes
-until the host runs out of PIDs, and fill shared kernel tables such as
-conntrack. Each of these degrades every other box on the host.
+### Trade-offs made on purpose
 
-### The internet
+- **The reverse proxy** serves every box. A flaw in the proxy reaches every
+  route it serves.
+- **The host's store.** A NixOS container reads the host's `/nix/store`. A
+  secret that ends up in the store, through a configuration file that inlines
+  it, is readable from every box on the host. Units in `confine` see only
+  their own closure.
+- **Edges.** A declared edge is a path the attacker can use. An edge to a
+  database or an admin API grants what that endpoint grants.
+- **`hostIds`.** A pod with `hostIds` runs without a user namespace, as the
+  declared host UID and GID. Its root holds that ID on the host, and every file
+  that ID owns is open to it. Evaluation fails for a pod whose `hostIds`
+  gives no `reason`; whether the reason holds is up to the reviewer.
+- **`lowPorts`.** A pod with `lowPorts` binds ports below 1024 in its own
+  network namespace; no other box gains that.
 
-A box reaches every public address. An attacker can download tools and send
-data out. bulkhead keeps no list of allowed destinations.
+### Gaps
 
-### Shared components on the host
+**Resources.** The priority tiers set CPU and I/O weights and an OOM score.
+They set no upper bound. A box can fill its host's memory until the OOM killer
+picks a victim, fill the file system that holds its data directory, start
+processes until the host runs out of PIDs, and fill shared kernel tables such
+as conntrack. Each of these degrades every other box on the host.
 
-- The reverse proxy serves every box. A flaw in the proxy reaches every route
-  it serves.
-- A NixOS container reads the host's `/nix/store`. A secret that ends up in
-  the store, through a configuration file that inlines it, is readable from
-  every box on the host. Units in `confine` see only their own closure.
-- The host decrypts every secret. Root on the host reads all of them.
+No scheduler watches the hosts. The operator places each box by importing it
+on a host, and has to watch memory, disk and process counts per box, keep
+their logs, and move a box to another host when its host runs short.
 
-### Inside one box
-
-The attacker owns the whole box: its application, its database, its data
-directory and its secrets. bulkhead separates services from each other and
-leaves the processes inside one service unseparated, except for units in
-`confine`.
-
-### Declared exceptions
-
-- A pod with `hostIds` runs without a user namespace, as the declared host
-  UID and GID. Its root holds that ID on the host, and every file that ID owns
-  is open to it. The declaration names a reason for each such pod.
-- A declared edge is a path the attacker can use. An edge to a database or an
-  admin API grants what that endpoint grants.
-- A pod with `lowPorts` binds ports below 1024 in its own network namespace;
-  no other box gains that.
+**The internet.** A box reaches every public address. An attacker can
+download tools and send data out. bulkhead keeps no list of allowed
+destinations.
