@@ -9,11 +9,11 @@ from every other box, and checked against that isolation on every change.
 ## Requirements
 
 ### Requirement: A box is a NixOS container or a pod of images
-A service SHALL run as a NixOS container, declared under `flake.boxes`, when its application is packaged in nixpkgs, and as podman containers of upstream images, declared under `flake.pods`, when it is not. A NixOS container SHALL be evaluated with its host's package set, nixpkgs configuration and overlays, and SHALL read its programs from the host's store.
+A service SHALL run as a NixOS container, declared under `flake.boxes`, or as podman containers of OCI images, declared under `flake.pods`. The service's declaration picks one; where the application's package comes from (nixpkgs, the importing flake, an image registry) does not decide it. A NixOS container SHALL be evaluated with its host's package set, nixpkgs configuration and overlays, and SHALL read its programs from the host's store.
 
-#### Scenario: A packaged application
-- **WHEN** a service's application has a nixpkgs module
-- **THEN** the service is a `flake.boxes` entry whose `box` module configures that NixOS module inside the container
+#### Scenario: A NixOS container
+- **WHEN** a service is a `flake.boxes` entry
+- **THEN** its `box` module configures the application inside the container, whether the package comes from nixpkgs or from the importing flake
 
 #### Scenario: The host's lock moves
 - **WHEN** an operator updates the nixpkgs lock of a host

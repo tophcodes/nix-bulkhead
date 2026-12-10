@@ -1,19 +1,18 @@
 # nix-bulkhead
 
-A [flake-parts](https://flake.parts) module that runs every service of a NixOS
-host in a box of its own, and checks that the box stays shut.
+An opinionated container setup for NixOS hosts.
+bulkhead runs every service isolated from the host and from every other
+service, and checks that the isolation holds.
 
-A box is a NixOS container when nixpkgs packages the application, and a set
-of podman containers from upstream images when it does not. Either way the
-service gets an address of its own, a fixed range of 65536 user IDs,
+Each service declares its box: a NixOS container or a set of podman
+containers. Either way the service gets an address of its own, a fixed range of 65536 user IDs,
 podman's default capability set (a NixOS container adds the three that
 systemd and its own network need), podman's system call filter, and its own
 data directory. The host admits connections to a box from its reverse proxy
 and from services that declare an edge to it, and drops the rest.
 
 bulkhead comes from a private fleet of four NixOS hosts, where it runs 37
-services. The commit history before the extraction is that fleet's history
-of these files; the fleet now imports this flake.
+services.
 
 ![How a declaration becomes a box, and where the importing flake takes over](docs/architecture.svg)
 
