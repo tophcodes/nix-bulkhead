@@ -114,15 +114,18 @@ in {
       hashAt = offset: lib.fromHexString (builtins.substring offset 8 (builtins.hashString "sha256" name));
       net = 4 * (1 + lib.mod (hashAt 0) 16383);
       at = n: "10.250.${toString (net / 256)}.${toString (lib.mod net 256 + n)}";
-    in {
-      hostAddress = at 1;
-      localAddress = at 2;
-      uidBase = 65536 * (8 + lib.mod (hashAt 8) 28664);
       # The container and machine name. nspawn names the host end of the veth
       # pair `ve-<name>` and renames it when that exceeds 15 characters, and
       # the container start script then configures an interface that does
       # not exist. 12 characters keep the name as it is.
       machine = builtins.substring 0 12 name;
+    in {
+      hostAddress = at 1;
+      localAddress = at 2;
+      uidBase = 65536 * (8 + lib.mod (hashAt 8) 28664);
+      inherit machine;
+      # The host end of the box's veth pair.
+      veth = "ve-${machine}";
     };
 
     # A box's links on LAN segments (`segments`), one per bridge in name order:
@@ -1043,6 +1046,10 @@ in {
       services = config.flake.services;
       declared = services.${name};
       segments = final.segmentsOf name declared.segments;
+      # The entry of `bulkhead.secrets` that holds credential `id`.
+      secret = id: "box-${name}-${id}";
+      # The slice of the box's tier (`tier`).
+      slice = "box-${declared.tier}.slice";
       # An edge to another host that goes through a door.
       remote = edge: edge.via != "lan" && final.edgeCrossesHosts name edge.service;
       lanEdges = lib.filter (edge: edge.via == "lan") declared.reaches;
@@ -1073,7 +1080,7 @@ in {
         && !(final.edgeCrossesHosts source name))
       services;
     in {
-      inherit placement declared segments;
+      inherit placement declared segments secret slice;
 
       # The domains this box reaches through the proxy on its host. The box
       # resolves each to the host's end of its link, where the proxy listens.
@@ -1137,16 +1144,29 @@ in {
             }
           ];
 
+        # The unit that brings the box up starts after its firewall, and after
+        # the bridge of each LAN segment it joins.
+        systemd.services.${
+          if kind == "nixos"
+          then "container@${placement.machine}"
+          else "box-${name}"
+        } = let
+          deps = ["box-firewall.service"] ++ map (s: "sys-subsystem-net-devices-${s.bridge}.device") segments;
+        in {
+          requires = deps;
+          after = deps;
+        };
+
         bulkhead.boxes.${name} = {
           inherit kind data apps unconfined hostIds;
           inherit (placement) uidBase machine;
           address = placement.localAddress;
           credentials = lib.optionalAttrs (kind == "pod") (lib.mapAttrs (id: c: {
-              inherit (config.bulkhead.secrets."box-${name}-${id}") path;
+              inherit (config.bulkhead.secrets.${secret id}) path;
               owner = final.podOwner placement hostIds c;
             })
             credentials);
-          testCredentials = lib.mapAttrs' (id: c: lib.nameValuePair "box-${name}-${id}" c.test) (lib.filterAttrs (_: c: c.test != null) credentials);
+          testCredentials = lib.mapAttrs' (id: c: lib.nameValuePair (secret id) c.test) (lib.filterAttrs (_: c: c.test != null) credentials);
           reaches = lib.concatMap (edge:
             lib.optional (services.${edge.service}.runtime == "box" && edge.via == "direct" && !(remote edge)) {
               address = (final.placementOf edge.service).localAddress;
@@ -1176,7 +1196,7 @@ in {
         };
 
         bulkhead.secrets = lib.mapAttrs' (id: c:
-          lib.nameValuePair "box-${name}-${id}" {inherit (c) file generator;})
+          lib.nameValuePair (secret id) {inherit (c) file generator;})
         credentials;
 
         # One router per declared route, named after the service and, past
@@ -1310,14 +1330,11 @@ in {
           declared.ports;
 
         systemd.services."container@${placement.machine}" = {
-          # The bridge of each LAN segment exists before the box joins it.
-          requires = ["box-firewall.service"] ++ map (s: "sys-subsystem-net-devices-${s.bridge}.device") segments;
-          after = ["box-firewall.service"] ++ map (s: "sys-subsystem-net-devices-${s.bridge}.device") segments;
           preStart = lib.mkIf (data != null) (lib.mkBefore "${final.dataOwner pkgs} ${data} ${toString placement.uidBase}");
           serviceConfig = {
             # Over the module's machine.slice: a tier slice below it would only
             # divide what machine.slice gets next to system.slice.
-            Slice = lib.mkForce "box-${declared.tier}.slice";
+            Slice = lib.mkForce common.slice;
             OOMScoreAdjust = final.oomScoreAdjust.${declared.tier};
           };
           # The MAC the host's bridge admits from each LAN link, and the
@@ -1371,7 +1388,7 @@ in {
             # Bound without an ID mapping: a mapped mount makes the box's root
             # host root for every file on it.
             ++ lib.optional (data != null) "--bind=${data}:${data}"
-            ++ lib.mapAttrsToList (id: _: "--load-credential=${id}:${config.bulkhead.secrets."box-${name}-${id}".path}") credentials;
+            ++ lib.mapAttrsToList (id: _: "--load-credential=${id}:${config.bulkhead.secrets.${common.secret id}.path}") credentials;
 
           config = {
             imports =
@@ -1507,7 +1524,7 @@ in {
         credentials = creds;
       };
       inherit (common) placement declared edges segments;
-      inherit (placement) machine hostAddress localAddress uidBase;
+      inherit (placement) machine veth hostAddress localAddress uidBase;
       unit = "box-${name}";
       range = "0:${toString uidBase}:65536";
       # The user and group that own the box's data and create the directories
@@ -1606,7 +1623,7 @@ in {
                   partOf = ["${unit}.service"];
                   serviceConfig =
                     {
-                      Slice = "box-${declared.tier}.slice";
+                      Slice = common.slice;
                       # systemd's default of 100 ms between restarts spends the
                       # five starts its start limit allows in ten seconds on a
                       # container that fails at once, before anyone sees why.
@@ -1669,9 +1686,6 @@ in {
         # namespace is named after the machine.
         systemd.services.${unit} = {
           description = "Network and data of box ${name}";
-          # The bridge of each LAN segment exists before the box joins it.
-          requires = ["box-firewall.service"] ++ map (s: "sys-subsystem-net-devices-${s.bridge}.device") segments;
-          after = ["box-firewall.service"] ++ map (s: "sys-subsystem-net-devices-${s.bridge}.device") segments;
           wantedBy = ["multi-user.target"];
           script = ''
             ${lib.optionalString (data != null) (
@@ -1693,13 +1707,13 @@ in {
             # drops the name; the kernel tears the namespace and its end of
             # the pair down later, which takes over 15 s when every box on
             # the host stops together, and a new `ve-` would collide with it.
-            ${ip} link del ve-${machine} 2>/dev/null || true
+            ${ip} link del ${veth} 2>/dev/null || true
             ${ip} netns del ${machine} 2>/dev/null || true
             ${ip} netns add ${machine}
-            ${ip} link add ve-${machine} type veth peer name eth0 netns ${machine}
-            ${ip} addr add ${hostAddress}/32 dev ve-${machine}
-            ${ip} link set ve-${machine} up
-            ${ip} route add ${localAddress}/32 dev ve-${machine}
+            ${ip} link add ${veth} type veth peer name eth0 netns ${machine}
+            ${ip} addr add ${hostAddress}/32 dev ${veth}
+            ${ip} link set ${veth} up
+            ${ip} route add ${localAddress}/32 dev ${veth}
             ${ip} -n ${machine} link set lo up
             ${ip} -n ${machine} addr add ${localAddress}/32 dev eth0
             ${ip} -n ${machine} link set eth0 up
@@ -1721,7 +1735,7 @@ in {
           serviceConfig = {
             Type = "oneshot";
             RemainAfterExit = true;
-            ExecStop = ["-${ip} link del ve-${machine}"] ++ map (s: "-${ip} link del ${s.port}") segments ++ ["${ip} netns del ${machine}"];
+            ExecStop = ["-${ip} link del ${veth}"] ++ map (s: "-${ip} link del ${s.port}") segments ++ ["${ip} netns del ${machine}"];
           };
         };
 
@@ -1737,7 +1751,7 @@ in {
               environment = {TZ = final.timeZone config;} // spec.environment or {};
               volumes =
                 spec.volumes or []
-                ++ lib.mapAttrsToList (id: _: "${config.bulkhead.secrets."box-${name}-${id}".path}:/run/secrets/${id}:ro") creds;
+                ++ lib.mapAttrsToList (id: _: "${config.bulkhead.secrets.${common.secret id}.path}:/run/secrets/${id}:ro") creds;
               extraOptions =
                 [
                   "--network=ns:/run/netns/${machine}"
@@ -1749,7 +1763,7 @@ in {
                 ++ map (d: "--add-host=${d}:${hostAddress}") common.pinned
                 ++ idOptions
                 ++ [
-                  "--cgroup-parent=box-${declared.tier}.slice"
+                  "--cgroup-parent=${common.slice}"
                   "--oom-score-adj=${toString final.oomScoreAdjust.${declared.tier}}"
                   # Otherwise podman adds the `user` of a container to the
                   # image's /etc/passwd and /etc/group when the image lacks it,
@@ -1769,7 +1783,7 @@ in {
         bulkhead.secrets = lib.mapAttrs' (id: c: let
           owner = toString (final.podOwner placement hostIds c);
         in
-          lib.nameValuePair "box-${name}-${id}" {
+          lib.nameValuePair (common.secret id) {
             inherit owner;
             group = owner;
             mode = "0400";
