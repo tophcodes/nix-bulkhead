@@ -16,6 +16,8 @@ docker-compose, Kubernetes, Nomad and the upstream NixOS container modules.
 
 ## What a service declares
 
+An excerpt of linkding's declaration:
+
 ```nix
 flake.boxes.linkding = {
   domain.name = "links.example.org";
@@ -27,12 +29,12 @@ flake.boxes.linkding = {
       port = "postgres";
     }
   ];
-  data = "/var/lib/linkding";
-  user = "linkding";
-  confine = ["linkding" "linkding-setup" "linkding-background-tasks"];
-  # The encrypted database password. The example host decrypts no secrets,
-  # so the declaration names /dev/null.
-  credentials.db-password = /dev/null;
+  # ...
+  # The database password. The postgres box decrypts the same file.
+  credentials.db-password = {
+    file = ./secrets/linkding-db-password.age;
+    generator.script = "alnum";
+  };
 
   box = {
     config,
@@ -43,7 +45,7 @@ flake.boxes.linkding = {
     # edges.postgres.postgres is "<address>:<port>" of the postgres box.
     postgres = lib.splitString ":" edges.postgres.postgres;
   in {
-    system.stateVersion = "26.05";
+    # ...
     services.linkding = {
       enable = true;
       address = "0.0.0.0";
@@ -53,26 +55,20 @@ flake.boxes.linkding = {
         host = lib.head postgres;
         port = lib.toInt (lib.last postgres);
       };
-      environmentFile = config.box.credentialFiles.linkding-env.path;
-      settings.LD_CSRF_TRUSTED_ORIGINS = "https://links.example.org";
-    };
-    # Writes the password into an environment file before the linkding
-    # units start.
-    box.credentialFiles.linkding-env = {
-      for = ["linkding-setup" "linkding" "linkding-background-tasks"];
-      env.LD_DB_PASSWORD = "db-password";
+      # ...
     };
   };
 };
 ```
 
 `box` is a plain NixOS module, evaluated inside the container with the host's
-package set. Past `box.credentialFiles`, which writes credentials into a file
-of the service's own format, the declaration adds no vocabulary on top of
-NixOS or podman, so upstream examples apply without translation. A host runs
-the service by importing `flake.modules.nixos.linkding`.
-[nix/examples.nix](nix/examples.nix) declares `postgres` and `freshrss` next
-to it.
+package set. The full declaration also sets `box.credentialFiles`, which
+writes the password into an environment file for linkding. Past that option,
+the declaration adds no vocabulary on top of NixOS or podman, so upstream
+examples apply without translation. A host runs the service by importing
+`flake.modules.nixos.linkding`.
+[examples/shared-postgres](examples/shared-postgres/) holds the full
+declaration, and the `postgres` and `freshrss` boxes next to it.
 
 ## What the host derives from it
 
@@ -97,9 +93,10 @@ to it.
 
 ## What the example host gets
 
-`nixosConfigurations.example` runs `linkding`, `freshrss` and the `postgres`
-box both reach next to the fixtures of this repository. Each app reaches the
-database, neither app reaches the other, and the database reaches neither.
+`nixosConfigurations.example` runs the fixtures of this repository and the
+three boxes of [examples/shared-postgres](examples/shared-postgres/).
+linkding and freshrss each reach the `postgres` box. Neither app reaches the
+other, and the database reaches neither app.
 The table and the excerpt of its nftables file below are generated from that
 host, and `just example-output` regenerates them.
 
