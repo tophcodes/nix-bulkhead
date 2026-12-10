@@ -19,6 +19,7 @@
       proxyUser,
     }: let
       addresses = lib.mapAttrsToList (_: b: b.address) boxes;
+      ifnames = names: "{ ${lib.concatMapStringsSep ", " (n: ''"${n}"'') names} }";
     in
       pkgs.writeText "boxes.nft" ''
         table inet boxes
@@ -79,14 +80,14 @@
             drop
           }
 
-          # A service's `lan` address leads to its box, from the interface it
+          # A service's `lan` address leads to its box, from the interfaces it
           # names only. A box's port 443 at the host of a cross-host entry
           # point leads to that entry point.
           chain lan {
             type nat hook prerouting priority dstnat; policy accept;
             ${lib.concatStrings (lib.mapAttrsToList (_: b:
           lib.concatMapStrings (l: ''
-            iifname "${l.interface}" ip daddr ${l.address} tcp dport ${toString l.port} dnat ip to ${b.address}:${toString l.target}
+            iifname ${ifnames l.interfaces} ip daddr ${l.address} tcp dport ${toString l.port} dnat ip to ${b.address}:${toString l.target}
           '')
           b.lan
           + lib.concatMapStrings (d: ''
@@ -123,7 +124,7 @@
           '')
           b.reaches
           + lib.concatMapStrings (l: ''
-            iifname "${l.interface}" ip daddr ${b.address} tcp dport ${toString l.target} ct status dnat accept
+            iifname ${ifnames l.interfaces} ip daddr ${b.address} tcp dport ${toString l.target} ct status dnat accept
           '')
           b.lan)
         boxes)}

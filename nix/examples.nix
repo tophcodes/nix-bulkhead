@@ -93,6 +93,14 @@ in {
       via = "direct";
       service = "domain-check";
     }) "runtime";
+    assert expect "a `lan` address on two interfaces" (config.bulkhead.lib.fenceOf "box-check-a").lan [
+      {
+        interfaces = ["lanseg" "lanseg2"];
+        address = "10.77.0.100";
+        port = 8080;
+        target = 8080;
+      }
+    ];
     assert expect "an edge over the LAN" (config.bulkhead.lib.edgeKind "box-check-b" {
       via = "lan";
       service = "box-check-a";

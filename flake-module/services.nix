@@ -153,15 +153,16 @@ in {
             An address on a host network where devices that cannot go through
             the proxy reach this service directly, such as a client that speaks
             TLS with its own certificate. The host that runs the box holds the
-            address on `interface` and forwards each of `ports` there to the
-            box. Connections arriving on any other interface are dropped.
+            address on one of `interfaces` and forwards each of `ports` there
+            to the box. Connections arriving on any other interface are
+            dropped.
           '';
           type = types.nullOr (types.submodule {
             options = {
-              interface = mkOption {
-                type = types.str;
-                example = "vlan30";
-                description = "Host interface the devices reach the address on.";
+              interfaces = mkOption {
+                type = types.nonEmptyListOf types.str;
+                example = ["vlan30"];
+                description = "Host interfaces the devices reach the address on.";
               };
               address = mkOption {
                 type = types.str;

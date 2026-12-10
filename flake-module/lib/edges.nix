@@ -169,7 +169,7 @@ in {
         lanEdges = map (lib'.lanEndpoint name) (lib'.edgesOfKind name ["lan"]);
         segments = lib'.segmentsOf name declared.segments;
         lan = lib.optionals (declared.lan != null) (lib.mapAttrsToList (port: target: {
-            inherit (declared.lan) interface address;
+            inherit (declared.lan) interfaces address;
             port = lib.toInt port;
             target =
               declared.ports.${target}

@@ -157,7 +157,7 @@ A box whose protocol finds its peers by multicast, such as SSDP or mDNS, SHALL b
 - **THEN** the host drops it on arrival
 
 ### Requirement: Devices reach a box through a declared LAN port
-A device that cannot go through the proxy SHALL reach a box through a LAN address the service declares in `lan`. The host SHALL forward each declared LAN port to a port in the box's `ports` and SHALL drop connections to it that arrive on any other interface. A box port is 1024 or above, except in a pod that declares `lowPorts`: the host lowers the first unprivileged port to 0 in that pod's network namespace only, for a protocol whose clients dial a fixed port below 1024, such as SMTP and IMAP.
+A device that cannot go through the proxy SHALL reach a box through a LAN address the service declares in `lan`. The host SHALL forward each declared LAN port to a port in the box's `ports` and SHALL drop connections to it that arrive on an interface the service does not list. A box port is 1024 or above, except in a pod that declares `lowPorts`: the host lowers the first unprivileged port to 0 in that pod's network namespace only, for a protocol whose clients dial a fixed port below 1024, such as SMTP and IMAP.
 
 #### Scenario: A LAN port names an unknown box port
 - **WHEN** a service forwards a `lan` port to a port its `ports` does not list
