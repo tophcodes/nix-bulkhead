@@ -55,6 +55,13 @@ def pids_of(name):
         return [host.succeed(f"podman inspect -f '{{{{.State.Pid}}}}' {c}").strip() for c in boxes[name]["containers"]]
     return [host.succeed(f"machinectl show {machine_of(name)} -p Leader --value").strip()]
 
+def netns_of(name):
+    # Runs a command in the box's network namespace as the host: a
+    # pod's namespace has a name, a NixOS box's is its leader's.
+    if is_pod(name):
+        return f"ip netns exec {machine_of(name)}"
+    return f"nsenter -t {pids_of(name)[0]} -n"
+
 def found(pattern, text):
     match = re.search(pattern, text, re.M)
     assert match is not None, f"no {pattern!r} in:\n{text}"
@@ -252,6 +259,12 @@ with subtest("only the proxy and declared edges reach the boxes"):
                 f"stranger -> {name}:{port}"
     for edge in me["reaches"]:
         assert connects(run_in(box), edge["address"], edge["port"]), edge
+
+with subtest("the proxy reaches a box's declared ports only"):
+    undeclared = 9997
+    host.succeed(f"systemd-run --unit=undeclared-probe {run_in(box)} {nc} -lk {undeclared}")
+    host.wait_until_succeeds(f"{netns_of(box)} ss -Hltn 'sport = {undeclared}' | grep -q .")
+    assert not connects("runuser -u traefik --", me["address"], undeclared), f"proxy -> {box}:{undeclared}"
 
 def through_proxy(name, domain):
     # The status line of a request for the domain at the proxy on the

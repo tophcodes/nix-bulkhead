@@ -27,7 +27,9 @@
       spoofed = perBox (b: [''iifname "${b.veth}" ip saddr != ${b.address} counter name spoofed drop'']);
       segmentsToHost = lib.optional (segments != []) "ip saddr { ${lib.concatMapStringsSep ", " (s: s.address) segments} } ip daddr != { 224.0.0.0/4, 255.255.255.255 } counter name host drop";
       fromHost =
-        lib.optional (proxyUser != null) "meta skuid ${proxyUser} accept"
+        lib.optionals (proxyUser != null) (perBox (b:
+          lib.optional (b.ports != [])
+          "meta skuid ${proxyUser} ip daddr ${b.address} tcp dport { ${lib.concatMapStringsSep ", " toString b.ports} } accept"))
         ++ map (e: ''meta skuid "${unitUser e.source}" ip daddr ${e.address} tcp dport ${toString e.port} accept'') nativeEdges;
       dnat = perBox (b:
         map (l: "iifname ${ifnames l.interfaces} ip daddr ${l.address} tcp dport ${toString l.port} dnat ip to ${b.address}:${toString l.target}") b.lan
@@ -93,8 +95,9 @@
               counter name host drop
             }
 
-            # From a process on this host: the proxy, and a native service along
-            # its declared edges, told apart by the user its unit runs as.
+            # From a process on this host: the proxy to a box's declared ports,
+            # and a native service along its declared edges, told apart by the
+            # user its unit runs as.
             # Boxes have IPv4 addresses only; IPv6 reaches no box link.
             chain output {
               type filter hook output priority filter; policy accept;
