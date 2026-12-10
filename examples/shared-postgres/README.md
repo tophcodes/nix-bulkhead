@@ -16,8 +16,5 @@ Each password carries an agenix-rekey generator: on a host that imports
 The example host and the VM tests decrypt nothing, so this directory holds no
 encrypted files and no keys.
 
-`just box postgres` and `just box linkding` boot each box in a VM next to the
-boxes it reaches and check its fence. freshrss has no VM test: its setup unit
-connects to the database while the box boots, and the host brings up its end
-of a box's link only after the boot finishes, so the unit fails. linkding's
-setup script ignores the same failure of its migrations, so its test passes.
+`just box postgres`, `just box linkding` and `just box freshrss` boot each box
+in a VM next to the boxes it reaches and check its fence.

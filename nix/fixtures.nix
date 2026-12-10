@@ -221,9 +221,8 @@ in {
   };
 
   bulkhead.checks = {
-    # The fixtures above and two boxes of examples/shared-postgres. freshrss
-    # has none: see examples/shared-postgres/README.md.
-    boxes = lib.mkForce ["box-check-b" "box-check-pod" "box-check-hostids" "postgres" "linkding"];
+    # The fixtures above and the boxes of examples/shared-postgres.
+    boxes = lib.mkForce ["box-check-b" "box-check-pod" "box-check-hostids" "postgres" "linkding" "freshrss"];
     proxy = true;
   };
 }
