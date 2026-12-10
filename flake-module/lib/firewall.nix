@@ -17,6 +17,8 @@
       proxyUser,
     }: let
       addresses = lib.mapAttrsToList (_: b: b.address) boxes;
+      # The boxes whose service declares no `internet`.
+      offline = lib.mapAttrsToList (_: b: b.address) (lib.filterAttrs (_: b: !b.internet) boxes);
       ifnames = names: "{ ${lib.concatMapStringsSep ", " (n: ''"${n}"'') names} }";
       # Rules at the indentation of a chain's body, each on its own line
       # after the line it follows. An empty list adds no line.
@@ -67,6 +69,10 @@
               elements = { ${lib.concatStringsSep ", " addresses} }
             }
 
+            set offline {
+              type ipv4_addr${lib.optionalString (offline != []) "\n    elements = { ${lib.concatStringsSep ", " offline} }"}
+            }
+
             # CAP_NET_ADMIN lets a box set any source address. What it sends
             # arrives on the host end of its own veth pair, which it cannot
             # rename, so a source other than its own is dropped there. The edges
@@ -76,6 +82,9 @@
             # which the chains below drop.
             counter host {}
             counter private {}
+            # New connections to public addresses from a box whose service
+            # declares no `internet`, which the forward chain drops.
+            counter internet {}
 
             chain prerouting {
               type filter hook prerouting priority raw; policy accept;${rules spoofed}
@@ -125,9 +134,11 @@
               # one domain from this host's tailnet address, and an edge over
               # the LAN to one port at another host's `lan` address. Boxes on
               # this host are in `addresses` and keep their edges below. IPv6
-              # passes between links other than the boxes' own.
+              # passes between links other than the boxes' own. A box in
+              # `offline` reaches no public address either.
               meta nfproto ipv6 iifname != "ve-*" oifname != "ve-*" accept${rules pastHost}
               iifname "ve-*" ct state new ip daddr != @addresses ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } counter name private drop
+              ip saddr @offline ct state new ip daddr != @addresses counter name internet drop
               ip daddr != @addresses accept
               ct state established,related accept${rules intoBoxes}
               drop

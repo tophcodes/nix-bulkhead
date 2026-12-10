@@ -155,6 +155,7 @@ in {
       placement
       // {
         address = placement.localAddress;
+        inherit (declared) internet;
         ports = lib.attrValues declared.ports;
         reaches = map (edge: {
           address = (lib'.placementOf edge.service).localAddress;

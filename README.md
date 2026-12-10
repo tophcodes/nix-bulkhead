@@ -77,7 +77,9 @@ declaration, and the `postgres` and `freshrss` boxes next to it.
   number, and the host asserts that no two boxes collide.
 - **The fence.** A separate nftables table admits the proxy and every
   declared edge, drops packets with a forged source at the box's veth, and
-  keeps a box away from private addresses past its host. A box reaches
+  keeps a box away from private addresses past its host. A box reaches public
+  addresses only when its service declares `internet = true`; the host drops
+  and counts every other attempt. A box reaches
   another host only through a cross-host entry point of that host's proxy,
   which serves one domain to one tailnet address.
 - **LAN segments.** A box that discovers peers by multicast joins a VLAN

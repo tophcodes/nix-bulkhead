@@ -112,6 +112,10 @@ No scheduler watches the hosts. The operator places each box by importing it
 on a host, and has to watch memory, disk and process counts per box, keep
 their logs, and move a box to another host when its host runs short.
 
-**The internet.** A box reaches every public address. An attacker can
-download tools and send data out. bulkhead keeps no list of allowed
-destinations.
+**The internet.** A box whose service declares `internet = true` reaches
+every public address, and an attacker in it can download tools and send data
+out. bulkhead keeps no list of allowed destinations. A box without `internet`
+reaches no public address, but the host's resolver answers every name it asks
+for, so it can still send data out inside DNS queries. An edge to a box with
+`internet`, or to a proxy route that forwards outward, hands the attacker a
+relay.

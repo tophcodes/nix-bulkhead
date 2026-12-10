@@ -97,6 +97,17 @@ in {
           '';
         };
 
+        internet = mkOption {
+          type = types.bool;
+          default = false;
+          description = ''
+            Whether the service's box opens connections to public addresses,
+            such as update checks, federation, webhooks or a mail relay. The
+            host drops and counts them from a box without it. The resolver,
+            the proxy, edges and LAN segments stay reachable either way.
+          '';
+        };
+
         ports = mkOption {
           type = types.attrsOf types.port;
           default = {};
