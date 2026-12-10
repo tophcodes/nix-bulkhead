@@ -1,0 +1,284 @@
+# What both forms of a box share, under `config.bulkhead.lib`.
+{
+  config,
+  lib,
+  ...
+}: let
+  cfg = config.bulkhead;
+  lib' = cfg.lib;
+in {
+  config.bulkhead.lib = {
+    # What both forms of a box share: the addresses of its edges, and the host
+    # module that registers the box, decrypts its credentials, backs up its
+    # data and routes to it.
+    common = {
+      name,
+      kind,
+      data,
+      apps ? [],
+      hostIds ? null,
+      credentials,
+    }: let
+      placement = lib'.placementOf name;
+      # Bound out here: the NixOS module below shadows `config` with its own.
+      services = config.flake.services;
+      declared = services.${name};
+      inherit (lib'.fenceOf name) segments;
+      # The entry of `bulkhead.secrets` that holds credential `id`.
+      secret = id: "box-${name}-${id}";
+      # The slice of the box's tier (`tier`).
+      slice = "box-${declared.tier}.slice";
+      ofKind = lib'.edgesOfKind name;
+      lanEdges = ofKind ["lan"];
+      localEdges = ofKind ["proxy"];
+      # The edges the proxy on this host carries.
+      proxyEdges = ofKind ["proxy" "runtime"];
+      # The boxes on this host that reach this one through the proxy.
+      proxiedBy = lib.filterAttrs (source: edges:
+        services.${source}.runtime == "box" && lib.any (e: e.service == name && e.kind == "proxy") edges)
+      config.flake.serviceEdges;
+    in {
+      inherit placement declared segments secret slice;
+
+      # The domains this box reaches through the proxy on its host. The box
+      # resolves each to the host's end of its link, where the proxy listens.
+      pinned = lib.unique (map (edge: services.${edge.service}.domain.name) localEdges);
+
+      edges = lib.mapAttrs (target: svc:
+        lib.mapAttrs (port: _: let
+          edge = lib.findFirst (e: e.service == target && e.port == port) null (lib'.edgesOf name);
+        in
+          if edge == null
+          then throw "box '${name}' reads the address of ${target}:${port} but declares no edge to it; add it to `reaches`"
+          else if edge.kind == "lan"
+          then let e = lib'.lanEndpoint name edge; in "${e.address}:${toString e.port}"
+          else if edge.kind == "direct"
+          then "${(lib'.placementOf target).localAddress}:${toString edge.number}"
+          else if edge.kind == "runtime" && !(lib.elem svc.runtime cfg.proxiedRuntimes)
+          then throw "box '${name}' reaches '${target}', which runs on ${svc.runtime} and has no box address"
+          else if svc.domain == null
+          then throw "box '${name}' reaches '${target}' through a proxy, which needs a domain for it"
+          # Through the proxy on this host, at the target's domain. On another
+          # host this host leads the domain to the cross-host entry point of
+          # the target's proxy.
+          else "${svc.domain.name}:443")
+        svc.ports)
+      services;
+
+      nixos = {config, ...}: {
+        imports = [
+          lib'.hostModule
+          (cfg.boxHostModule {inherit name data;})
+        ];
+
+        assertions =
+          map (edge: {
+            assertion = services.${edge.service}.domain != null;
+            message = "box '${name}' reaches '${edge.service}' through the proxy, which needs a domain for the proxy to serve";
+          })
+          localEdges
+          ++ map (edge: {
+            assertion = lib'.edgeCrossesHosts name edge.service;
+            message = "box '${name}' reaches '${edge.service}' over the LAN, which only an edge to another host does";
+          })
+          lanEdges
+          ++ map (s: {
+            assertion = lib.any (d: (d.netdevConfig.Kind or null) == "bridge" && (d.netdevConfig.Name or null) == s.bridge) (lib.attrValues config.systemd.network.netdevs);
+            message = "box '${name}' joins the LAN segment '${s.bridge}', which this host keeps no bridge for in systemd.network.netdevs";
+          })
+          segments
+          ++ [
+            {
+              # `hosts` decides whether an edge crosses hosts; importing the
+              # module decides where the box runs. The test host of the box
+              # checks runs boxes of every host.
+              assertion = config.bulkhead.testHost || declared.hosts == [] || lib.elem config.networking.hostName declared.hosts;
+              message = "box '${name}' runs on '${config.networking.hostName}', which its `hosts` does not list";
+            }
+            {
+              assertion = lib.length (lib.filter (s: s.gateway != null) segments) <= 1;
+              message = "box '${name}' routes the house network through more than one segment; give one of them a `gateway`";
+            }
+            {
+              # The house network's route would take the edge's address
+              # past the host.
+              assertion = lanEdges == [] || lib.all (s: s.gateway == null) segments;
+              message = "box '${name}' reaches a service over the LAN and routes the house network through a segment, which takes that edge past its host";
+            }
+          ];
+
+        # The unit that brings the box up starts after its firewall, and after
+        # the bridge of each LAN segment it joins.
+        systemd.services.${
+          if kind == "nixos"
+          then "container@${placement.machine}"
+          else "box-${name}"
+        } = let
+          deps = ["box-firewall.service"] ++ map (s: "sys-subsystem-net-devices-${s.bridge}.device") segments;
+        in {
+          requires = deps;
+          after = deps;
+        };
+
+        bulkhead.boxes.${name} = {
+          inherit kind data apps hostIds;
+          credentials = lib.optionalAttrs (kind == "pod") (lib.mapAttrs (id: c: {
+              inherit (config.bulkhead.secrets.${secret id}) path;
+              owner = lib'.podOwner placement hostIds c;
+            })
+            credentials);
+          testCredentials = lib.mapAttrs' (id: c: lib.nameValuePair (secret id) c.test) (lib.filterAttrs (_: c: c.test != null) credentials);
+        };
+
+        bulkhead.secrets = lib.mapAttrs' (id: c:
+          lib.nameValuePair (secret id) {inherit (c) file generator;})
+        credentials;
+
+        # One router per declared route, named after the service and, past
+        # `default`, the route. The proxy tries the longer rule first, so a
+        # route with a path takes its paths ahead of `default`.
+        bulkhead.routes = lib.optionalAttrs (declared.domain != null) (lib.mapAttrs' (route: r:
+          lib.nameValuePair
+          (
+            if route == "default"
+            then name
+            else "${name}-${route}"
+          )
+          {
+            service = name;
+            inherit route;
+            inherit (r) name path;
+            url = "http://${placement.localAddress}:${toString (declared.ports.${r.port}
+              or (throw "box '${name}' routes '${route}' to port '${r.port}', which it does not list in `ports`"))}";
+            gated = proxiedBy != {};
+          })
+        declared.domain.routes);
+
+        # An edge to a service of a proxied runtime, or one through the proxy
+        # to a box, goes through the proxy on this host, which admits the box
+        # by a gate of the target's own.
+        bulkhead.gates = lib.listToAttrs (map (edge: let
+          target = services.${edge.service};
+        in
+          if !(lib.elem target.runtime (cfg.proxiedRuntimes ++ ["box"]))
+          then throw "box '${name}' reaches '${edge.service}', which runs on ${target.runtime}; outside a box only a service of a runtime in bulkhead.proxiedRuntimes takes an edge"
+          else if target.domain == null
+          then throw "box '${name}' reaches '${edge.service}', which has no domain for the proxy to carry the edge"
+          else lib.nameValuePair edge.service [placement.localAddress])
+        proxyEdges);
+      };
+    };
+
+    # The service declaration among the arguments of a box wrapper `mk`: each
+    # one the wrapper does not take itself.
+    serviceOf = mk: args:
+      builtins.removeAttrs args (lib.attrNames (lib.functionArgs mk))
+      // {runtime = "box";};
+
+    # A box's credentials with every field set. `credentials.<id>` is an
+    # encrypted file, or `{ file; generator ? null; uid ? 0; test ? null; }`.
+    # Each lands in `bulkhead.secrets` as `box-<service>-<id>`.
+    #
+    # `generator` is passed to the secret backend as it is, for a value the
+    # fleet invents itself, such as a database password the units of one box
+    # share (an agenix-rekey generator, for one). `uid` is the ID inside a pod that
+    # owns the file; a NixOS box hands the file to the units that load it.
+    # `test` is the value the box's test writes in place of the credential,
+    # for a service that refuses the test's generic value at start.
+    credentialsOf = lib.mapAttrs (_: c:
+      if lib.isAttrs c
+      then
+        {
+          generator = null;
+          uid = 0;
+          test = null;
+        }
+        // c
+      else {
+        file = c;
+        generator = null;
+        uid = 0;
+        test = null;
+      });
+
+    # The host UID that owns a pod's credential `c`: its `uid` in the box's
+    # range, or the box's host user in a pod without a user namespace.
+    podOwner = placement: hostIds: c:
+      if hostIds == null
+      then placement.uidBase + c.uid
+      else hostIds.uid;
+
+    # Gives a box's data directory to the box before the box starts:
+    # `box-data-owner <dir> <uid base>`.
+    #
+    # A missing directory is created owned by the box's root. The host creates
+    # only the top, because systemd-tmpfiles refuses to descend from a
+    # directory one ID owns into one another ID owns; the box creates what
+    # lies below.
+    #
+    # A directory owned by an ID of this box's range is left as it is, since
+    # the box may give its data to one of its own users. A directory owned by
+    # an ID of another box's range, as after the service is renamed, has every
+    # ID of that range shifted into this one. A directory owned by an ID
+    # outside the box range is refused, so a host account's files never move
+    # into a box.
+    #
+    # Known limitation: the shift keeps setuid and setgid bits, drops file
+    # capabilities and leaves IDs inside ACL entries as they were.
+    dataOwner = pkgs:
+      lib.getExe (pkgs.writeShellApplication {
+        name = "box-data-owner";
+        runtimeInputs = [pkgs.coreutils pkgs.findutils];
+        text = ''
+          data=$1 base=$2 span=65536
+          # systemd's container range, the only place a box's root can sit.
+          lo=524288 hi=1879048192
+
+          if [ ! -e "$data" ]; then
+            mkdir -p "$data"
+            chown "$base:$base" "$data"
+            exit 0
+          fi
+
+          owner=$(stat -c %u "$data")
+          (( owner >= base && owner < base + span )) && exit 0
+
+          if (( owner < lo || owner >= hi )); then
+            echo "$data is owned by UID $owner, which belongs to no box; not moving it into the range at $base" >&2
+            exit 1
+          fi
+          old=$(( owner - owner % span ))
+
+          echo "moving $data from the box range at $old to the one at $base"
+          moved() {
+            if (( $1 >= old && $1 < old + span )); then echo $(($1 - old + base)); else echo "$1"; fi
+          }
+          find "$data" -xdev -printf '%U %G %m %y %p\0' |
+            while IFS=' ' read -r -d "" uid gid mode type path; do
+              chown -h "$(moved "$uid"):$(moved "$gid")" "$path"
+              # chown clears setuid and setgid; put the mode back.
+              [ "$type" = l ] || chmod "$mode" "$path"
+            done
+        '';
+      });
+
+    # The time zone a box takes from its host's NixOS config. A host without
+    # one, such as the test host of the box checks, leaves the box on UTC.
+    timeZone = hostConfig:
+      if hostConfig.time.timeZone != null
+      then hostConfig.time.timeZone
+      else "UTC";
+
+    # The ID of the user and group a NixOS box's `user` runs as: any free system
+    # ID inside the box. On the host it is the box's uidBase plus this.
+    userId = 950;
+
+    # The kernel's OOM killer, which acts before systemd-oomd can, takes bulk
+    # boxes first and critical ones last.
+    oomScoreAdjust = {
+      critical = -500;
+      normal = 0;
+      bulk = 500;
+    };
+  };
+}
