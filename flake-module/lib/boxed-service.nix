@@ -7,56 +7,42 @@
   lib' = config.bulkhead.lib;
 in {
   config.bulkhead.lib = {
-    # Both halves of a service that runs in a NixOS container: `.service` is
-    # the declaration, `.nixos` the module a host imports to run the box and
+    # A service that runs in a NixOS container. Returns `.service`, the
+    # declaration, and `.nixos`, the module a host imports to run the box and
     # route to it.
     #
-    # `box` is the runtime half, a plain NixOS module evaluated inside the
-    # container with the host's package set. It receives `edges`, where
-    # `edges.<service>.<port>` is the "address:port" of a target this service
-    # declares in `reaches`. A target in a box answers at its own address; a
-    # target of a proxied runtime at its domain, port 443, where the proxy
-    # carries the edge.
-    # It also receives `ports`, the service's own `ports`, so the box listens
-    # on the numbers its declaration states. Each is 1024 or above: a confined
-    # unit runs in a user namespace of its own, where CAP_NET_BIND_SERVICE does
-    # not reach the box's network.
+    # `box` is a NixOS module evaluated inside the container with the host's
+    # package set. It receives `edges` and `ports`. `edges.<service>.<port>`
+    # is the "address:port" of a target in `reaches`: a box at its own
+    # address, a proxied runtime at its domain on port 443. `ports` holds the
+    # service's own `ports`, each 1024 or above: a confined unit runs in a
+    # user namespace of its own, where CAP_NET_BIND_SERVICE does not reach
+    # the box's network.
     #
-    # `data`, when given, is a host directory bound into the box at the same
-    # path. The host creates it owned by the box's root; the box creates what
-    # lies below, under its own IDs. The host backs it up.
+    # `data` is a host directory bound into the box at the same path. The
+    # host creates it owned by the box's root and backs it up.
     #
-    # `credentials` maps a credential ID to an encrypted file, see
-    # credentialsOf. The host decrypts it and hands it into the box as a
-    # systemd credential. A unit in the box reads it only after naming it in
-    # `LoadCredential=<id>`, and then read-only.
+    # `credentials` maps a credential ID to an encrypted file (credentialsOf).
+    # A unit in the box reads one, read-only, after naming it in
+    # `LoadCredential=<id>`.
     #
-    # `nixos`, when given, is a module for the host itself, for what the box
-    # needs outside it, such as a second route.
+    # `nixos` is a module for the host, for what the box needs outside it,
+    # such as a second route.
     #
-    # `confine` names the units in the box that run the service's code. The
-    # wrapper runs each under systemd's confinement, so it sees only the store
-    # paths of its own closure, the CA certificates and the box's resolver
-    # configuration.
+    # `confine` names the units that run the service's code. Each runs under
+    # systemd's confinement and sees only its own closure, the CA
+    # certificates and the resolver configuration.
     #
-    # `user`, when given, names the system user and group the service runs
-    # as. The box gives both the ID userId, so the files the service writes
-    # under `data` keep a known owner on the host. A module that runs the
-    # service under a dynamic user still needs `DynamicUser` turned off.
+    # `user` names the system user and group the service runs as, both with
+    # the ID userId, so files under `data` keep a known owner on the host. A
+    # module that runs the service as a dynamic user needs `DynamicUser` off.
     #
-    # `test`, when given, is a module the box takes in the box checks only,
-    # for a service that refuses to start without a target the check host does
-    # not run, such as a service of a proxied runtime behind the proxy.
+    # `test` is a module the box takes in the box checks only, for a service
+    # that refuses to start without a target the check host does not run.
     #
-    # The box takes the host's time zone unless it sets its own.
-    #
-    # The proxy routes each of `domain.routes` to the port it names.
-    #
-    # An edge to a service on another host goes to the target's domain at 443.
-    # This host leads the box's connection there over the tailnet to a
-    # cross-host entry point of the target host's proxy, which serves that one
-    # domain to this host's tailnet address (crossHostEntryPointsInto). Both
-    # ends state their `hosts`.
+    # An edge to a service on another host goes to the target's domain on
+    # port 443. The host carries it over the tailnet to a cross-host entry
+    # point of the target host's proxy (crossHostEntryPointsInto).
     mkBoxedService = {
       name,
       box,
@@ -103,11 +89,10 @@ in {
             Slice = lib.mkForce common.slice;
             OOMScoreAdjust = lib'.oomScoreAdjust.${declared.tier};
           };
-          # The MAC the host's bridge admits from each LAN link, and its
-          # routes (segmentRoutes), set from the host once the box
-          # runs. nspawn creates the links inside the box's own network
-          # namespace, where the box could change both; the bridge stops what
-          # it sends with any other MAC.
+          # Once the box runs, the host sets each LAN link's MAC and routes
+          # (segmentRoutes). nspawn creates the links inside the box's network
+          # namespace, where the box could change both; the bridge drops
+          # frames with any other MAC.
           postStart = lib.mkIf (segments != []) (lib.mkAfter ''
             leader=$(${pkgs.systemd}/bin/machinectl show ${placement.machine} -p Leader --value)
             inbox() { ${pkgs.util-linux}/bin/nsenter -t "$leader" -n ${pkgs.iproute2}/bin/ip "$@"; }
@@ -163,11 +148,9 @@ in {
                 box
                 lib'.credentialFiles
                 ({config, ...}: {
-                  # The units that run the service's code see only their own
-                  # closure. The CA certificates, the resolver
-                  # configuration and the hosts file sit outside of it, so each
-                  # unit gets them, with the variables the common TLS stacks
-                  # read the certificates from.
+                  # A confined unit sees only its own closure, so it gets the
+                  # CA certificates, resolv.conf and the hosts file bound in,
+                  # plus the variables common TLS stacks read certificates from.
                   systemd.services = lib.genAttrs confine (_: {
                     confinement.enable = true;
                     confinement.packages = [pkgs.cacert];
@@ -202,8 +185,8 @@ in {
               inherit edges;
               inherit (declared) ports;
             };
-            # 0.6 s and 190 MB of evaluation per box with the host's package
-            # set, 1.9 s and 420 MB with one of its own.
+            # Evaluation per box: 0.6 s and 190 MB with the host's package
+            # set, 1.9 s and 420 MB with its own.
             nixpkgs.pkgs = pkgs;
             networking.firewall.allowedTCPPorts = lib.attrValues declared.ports;
             # The host's resolver, at the host's end of the veth pair. The
@@ -216,16 +199,11 @@ in {
       };
     };
 
-    # NixOS module inside a NixOS box: `box.credentialFiles.<name>` writes a
-    # file from the box's credentials for a service that reads its secrets
-    # from a file of its own format, such as an environment file. A oneshot
-    # unit `<name>` writes it to `path`, /run/<name>/<file>, before every unit
-    # in `for` starts, and each of them requires it.
-    #
-    # `env` maps a variable to a credential ID; the default script writes one
-    # `VARIABLE=value` line per entry. A file of another format sets `script`,
-    # which reads the credentials from $CREDENTIALS_DIRECTORY/<id> and writes
-    # to $out. Only root reads the file, or `group` with it.
+    # NixOS module for inside a NixOS box. `box.credentialFiles.<name>` writes
+    # a file from the box's credentials, for a service that reads secrets from
+    # a file of its own format, such as an environment file. A oneshot unit
+    # `<name>` writes it before every unit in `for` starts. A custom `script`
+    # reads the credentials from $CREDENTIALS_DIRECTORY/<id>.
     credentialFiles = {
       config,
       lib,

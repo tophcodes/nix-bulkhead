@@ -8,14 +8,12 @@
   cfg = config.bulkhead;
 in {
   config.bulkhead.lib = {
-    # Where a box sits, derived from its service name so nobody writes a
-    # number:
+    # Where a box sits, derived from its service name:
     #
-    # - `hostAddress` and `localAddress` are the two ends of its veth pair, a
-    #   /30 in 10.250.0.0/16.
-    # - `uidBase` is the first host UID of its 65536 IDs, a slot in the range
-    #   systemd reserves for containers (524288 to 1879048191). No host account
-    #   and no other box holds an ID in it.
+    # - `hostAddress` and `localAddress`, the two ends of its veth pair, a /30
+    #   in 10.250.0.0/16.
+    # - `uidBase`, the first host UID of its 65536 IDs, in the range systemd
+    #   reserves for containers (524288 to 1879048191).
     #
     # Two names can land on the same /30 (16383 slots) or the same ID slot
     # (28664). hostModule asserts against both on the host that runs them.
@@ -24,30 +22,29 @@ in {
       net = 4 * (1 + lib.mod (hashAt 0) 16383);
       at = n: "10.250.${toString (net / 256)}.${toString (lib.mod net 256 + n)}";
       # The container and machine name. nspawn names the host end of the veth
-      # pair `ve-<name>` and renames it when that exceeds 15 characters, and
-      # the container start script then configures an interface that does
-      # not exist. 12 characters keep the name as it is.
+      # pair `ve-<name>` and renames it when that exceeds 15 characters. The
+      # container start script then configures an interface that does not
+      # exist. 12 characters keep the name as it is.
       machine = builtins.substring 0 12 name;
     in {
       hostAddress = at 1;
       localAddress = at 2;
       uidBase = 65536 * (8 + lib.mod (hashAt 8) 28664);
       inherit machine;
-      # The host end of the box's veth pair.
       veth = "ve-${machine}";
     };
 
-    # A box's links on LAN segments (`segments`), one per bridge in name order:
+    # A box's links on LAN segments, one per bridge in name order:
     #
-    # - `address`/`prefix` and `subnet`, the segment's network in CIDR.
-    # - `port`, the host end of the link, which the host attaches to the
-    #   bridge, and `mac`, the address the box sends with there. Both derive
-    #   from the box's and the bridge's names; the host sets the MAC itself.
+    # - `address`/`prefix`, the box's address, and `subnet`, the segment's
+    #   network in CIDR.
+    # - `port`, the host end of the link on the bridge, and `mac`, the
+    #   address the box sends with. Both derive from the box's and the
+    #   bridge's names.
     # - `inside`, the link's name in a pod.
-    # - `gateway` and `reach`, the router of a routed segment, or null, and
-    #   the networks the box reaches over the link: the house network
-    #   (`bulkhead.houseNetwork`) through the router, otherwise the subnet
-    #   alone.
+    # - `gateway`, the router of a routed segment or null, and `reach`, what
+    #   the box reaches over the link: the house network through the router,
+    #   otherwise the subnet alone.
     segmentsOf = name: segments:
       lib.imap0 (i: bridge: let
         inherit (segments.${bridge}) gateway;
@@ -75,16 +72,14 @@ in {
         inside = "lan${toString i}";
       }) (lib.attrNames segments);
 
-    # The routes a box's LAN links need, as commands of `ip` (the prefix
-    # `ip` runs them in the box's network namespace): multicast over the link
-    # of the routed segment, or the first segment by name without one, and on
-    # a routed segment the house network through its router. A box sends its
-    # discovery queries over that one link; a host that reflects mDNS and SSDP
-    # between its segments carries them to the others. The other boxes' links
-    # (10.250.0.0/16) and the host's own LAN
-    # address `hostLan`, where the host's resolver points the domains it
-    # serves, stay on the box's own link to its host, ahead of the house
-    # network: through the router they would arrive as a LAN client, which the
+    # The routes for a box's LAN links, as commands with the prefix `ip`,
+    # which runs them in the box's network namespace. Multicast leaves over
+    # the routed segment's link, or the first segment's if none is routed; a
+    # host that reflects mDNS and SSDP carries it to the other segments. A
+    # routed segment also carries the house network through its router.
+    # Traffic to other boxes (10.250.0.0/16) and to `hostLan`, the host's LAN
+    # address its resolver gives for its domains, stays on the link to the
+    # host: through the router it would arrive as a LAN client, which the
     # host drops.
     segmentRoutes = ip: linkOf: hostAddress: hostLan: segments:
       ''

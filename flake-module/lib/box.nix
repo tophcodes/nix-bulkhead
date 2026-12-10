@@ -26,12 +26,10 @@ in {
       inherit (lib'.fenceOf name) segments;
       # The entry of `bulkhead.secrets` that holds credential `id`.
       secret = id: "box-${name}-${id}";
-      # The slice of the box's tier (`tier`).
       slice = "box-${declared.tier}.slice";
       ofKind = lib'.edgesOfKind name;
       lanEdges = ofKind ["lan"];
       localEdges = ofKind ["proxy"];
-      # The edges the proxy on this host carries.
       proxyEdges = ofKind ["proxy" "runtime"];
       # The boxes on this host that reach this one through the proxy.
       proxiedBy = lib.filterAttrs (source: edges:
@@ -58,9 +56,8 @@ in {
           then throw "box '${name}' reaches '${target}', which runs on ${svc.runtime} and has no box address"
           else if svc.domain == null
           then throw "box '${name}' reaches '${target}' through a proxy, which needs a domain for it"
-          # Through the proxy on this host, at the target's domain. On another
-          # host this host leads the domain to the cross-host entry point of
-          # the target's proxy.
+          # Through the proxy at the target's domain. Across hosts, the
+          # domain leads to a cross-host entry point of the target's proxy.
           else "${svc.domain.name}:443")
         svc.ports)
       services;
@@ -154,9 +151,8 @@ in {
           })
         declared.domain.routes);
 
-        # An edge to a service of a proxied runtime, or one through the proxy
-        # to a box, goes through the proxy on this host, which admits the box
-        # by a gate of the target's own.
+        # An edge through the proxy, to a box or a proxied runtime, passes the
+        # target's gate, which admits this box's address.
         bulkhead.gates = lib.listToAttrs (map (edge: let
           target = services.${edge.service};
         in
@@ -169,8 +165,8 @@ in {
       };
     };
 
-    # The service declaration among the arguments of a box wrapper `mk`: each
-    # one the wrapper does not take itself.
+    # The service declaration in a box wrapper's arguments: every argument
+    # `mk` does not take itself.
     serviceOf = mk: args:
       builtins.removeAttrs args (lib.attrNames (lib.functionArgs mk))
       // {runtime = "box";};
@@ -179,12 +175,11 @@ in {
     # encrypted file, or `{ file; generator ? null; uid ? 0; test ? null; }`.
     # Each lands in `bulkhead.secrets` as `box-<service>-<id>`.
     #
-    # `generator` is passed to the secret backend as it is, for a value the
-    # fleet invents itself, such as a database password the units of one box
-    # share (an agenix-rekey generator, for one). `uid` is the ID inside a pod that
-    # owns the file; a NixOS box hands the file to the units that load it.
-    # `test` is the value the box's test writes in place of the credential,
-    # for a service that refuses the test's generic value at start.
+    # `generator` goes to the secret backend unchanged, for a value the fleet
+    # generates, such as a database password the units of one box share.
+    # `uid` owns the file inside a pod; a NixOS box hands the file to the
+    # units that load it. `test` replaces the credential in the box's test,
+    # for a service that refuses the generic test value.
     credentialsOf = lib.mapAttrs (_: c:
       if lib.isAttrs c
       then
@@ -208,23 +203,21 @@ in {
       then placement.uidBase + c.uid
       else hostIds.uid;
 
-    # Gives a box's data directory to the box before the box starts:
-    # `box-data-owner <dir> <uid base>`.
+    # `box-data-owner <dir> <uid base>` gives a box's data directory to the
+    # box before it starts.
     #
     # A missing directory is created owned by the box's root. The host creates
-    # only the top, because systemd-tmpfiles refuses to descend from a
-    # directory one ID owns into one another ID owns; the box creates what
-    # lies below.
+    # only the top: systemd-tmpfiles refuses to descend from a directory one
+    # ID owns into one another ID owns.
     #
-    # A directory owned by an ID of this box's range is left as it is, since
-    # the box may give its data to one of its own users. A directory owned by
-    # an ID of another box's range, as after the service is renamed, has every
-    # ID of that range shifted into this one. A directory owned by an ID
-    # outside the box range is refused, so a host account's files never move
-    # into a box.
+    # A directory owned by an ID in this box's range stays as it is, since the
+    # box may give its data to one of its own users. One owned by another
+    # box's range, as after a rename, has every ID of that range shifted into
+    # this one. One owned by an ID outside all box ranges is refused, so a
+    # host account's files never move into a box.
     #
     # Known limitation: the shift keeps setuid and setgid bits, drops file
-    # capabilities and leaves IDs inside ACL entries as they were.
+    # capabilities and leaves IDs in ACL entries unchanged.
     dataOwner = pkgs:
       lib.getExe (pkgs.writeShellApplication {
         name = "box-data-owner";

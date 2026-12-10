@@ -11,7 +11,6 @@ in {
       pkgs,
       ...
     }: let
-      # Each box on this host, with what its declaration derives (fenceOf).
       boxes = lib.mapAttrs (name: b: b // lib'.fenceOf name) config.bulkhead.boxes;
       segments = lib.concatMap (b: b.segments) (lib.attrValues boxes);
       nativeEdges = lib'.nativeEdges config.bulkhead.nativeServices;
@@ -119,8 +118,8 @@ in {
         };
 
         # A box resolves through its host, at the host's end of its veth pair.
-        # systemd-resolved answers on loopback only unless told otherwise; it
-        # binds these with IP_FREEBIND, so an address whose box is down does
+        # systemd-resolved answers on loopback only unless told otherwise. It
+        # binds these addresses with IP_FREEBIND, so a box that is down does
         # not stop it. A host whose CoreDNS answers on every address has a
         # resolver there already.
         services.resolved.settings.Resolve.DNSStubListenerExtra =

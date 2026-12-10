@@ -8,9 +8,9 @@
   lib' = config.bulkhead.lib;
 in {
   config.bulkhead.lib = {
-    # Whether an edge from `source` to `target` crosses hosts. Both ends state
-    # their `hosts`: a NixOS module may not read the placement derived from
-    # the fleet, so a host-coupled end counts as local.
+    # Whether an edge from `source` to `target` crosses hosts. A NixOS module
+    # cannot read where the fleet places a service, so both ends must state
+    # their `hosts`; an end without `hosts` counts as local.
     edgeCrossesHosts = source: target: let
       s = config.flake.services.${source}.hosts;
       t = config.flake.services.${target}.hosts;
@@ -38,7 +38,6 @@ in {
     # The edges `source` declares, as `flake.serviceEdges` resolves them.
     edgesOf = source: config.flake.serviceEdges.${source} or [];
 
-    # The edges `source` declares whose `kind` is among `kinds`.
     edgesOfKind = source: kinds: lib.filter (edge: lib.elem edge.kind kinds) (lib'.edgesOf source);
 
     # The target's `lan` address of an edge over the LAN from `source`, and
@@ -88,9 +87,7 @@ in {
       20000 + lib.mod (lib.fromHexString (builtins.substring 0 8 (builtins.hashString "sha256" "${source}->${target}"))) 10000;
 
     # The cross-host entry points the proxy on `host` keeps: one per edge from
-    # a box on another host to a service with a domain on this one. Each serves
-    # the target's domain on a port of its own, to the source host's tailnet
-    # address only.
+    # a box on another host to a service with a domain on this one.
     crossHostEntryPointsInto = host:
       lib.concatLists (lib.mapAttrsToList (source: svc:
         lib.concatMap (edge: let
@@ -114,10 +111,9 @@ in {
         (lib'.edgesOf source))
       config.flake.services);
 
-    # The edges from the native services among `names` to boxes, one entry
-    # per edge with the box's address and port. A native service runs on the
-    # host itself (`runtime = "nixos"`), so its edge to a box is a rule in the
-    # host's output chain.
+    # The edges from the native services among `names` to boxes, with the
+    # box's address and port. A native service runs on the host, so each
+    # edge becomes a rule in the host's output chain.
     nativeEdges = names:
       lib.concatMap (source: let
         svc = config.flake.services.${source};
@@ -132,17 +128,14 @@ in {
         (lib'.edgesOf source))
       names;
 
-    # What the fence on a box's host and the box checks read of box `name`,
-    # derived from its declaration: its placement, and
+    # What the fence and the box checks read of box `name`: its placement and
     #
     # - `address`, where the box answers;
     # - `reaches`, its direct edges to boxes on its host;
     # - `crossHostEntryPoints`, its edges to another host: that host's
-    #   tailnet address and the port of the cross-host entry point its proxy
-    #   keeps for the edge;
-    # - `lanEdges`, its edges over the LAN: the target's `lan` address and the
-    #   port there;
-    # - `segments`, its links on LAN segments (segmentsOf);
+    #   tailnet address and the entry point's port;
+    # - `lanEdges`, its edges over the LAN: the target's `lan` address and port;
+    # - `segments`, its LAN links (segmentsOf);
     # - `lan`, its own `lan` address, one entry per forwarded port: `port` at
     #   the address leads to `target` in the box.
     fenceOf = name: let

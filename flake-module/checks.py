@@ -70,8 +70,8 @@ if any(is_pod(name) for name in boxes):
 for name in boxes:
     if is_pod(name):
         for c in boxes[name]["containers"]:
-            # A container with autoStart = false waits for someone
-            # to start it; the check starts it to test it all the same.
+            # A container with autoStart = false waits to be started; the
+            # check starts it anyway.
             host.systemctl(f"start --no-block podman-{c}.service")
             host.wait_for_unit(f"podman-{c}.service")
         continue
@@ -117,10 +117,10 @@ with subtest("every file in the box is owned by one of its IDs"):
     data = [me["data"]] if me["data"] else []
     def listing(roots):
         return host.succeed(f"find {' '.join(roots)} -xdev -printf '%U %G %p\\n'").splitlines() if roots else []
-    # Without a user namespace, podman itself creates the layer's
-    # mount points and its resolv.conf as host root. A process of
-    # the box, unprivileged, cannot write a file root owns, so only
-    # the data and a setuid or setgid file count there.
+    # Without a user namespace, podman creates the layer's mount
+    # points and resolv.conf as host root. An unprivileged box process
+    # cannot write a file root owns, so only the data and setuid or
+    # setgid files count there.
     checked = data if host_ids else layers + data
     foreign = [line for line in listing(checked) if not owned(*line.split(" ", 2)[:2])]
     if host_ids and layers:
@@ -128,10 +128,9 @@ with subtest("every file in the box is owned by one of its IDs"):
         # its group to what is created in it.
         foreign += host.succeed(f"find {' '.join(layers)} -xdev ! -type d -perm /6000 -printf '%U %G %p\\n'").splitlines()
         # Creating a mount point copies its parent directories up
-        # from the image, under the image's owners. A directory
-        # that the topmost image layer holding its path holds as a
-        # directory under the same owners is such a copy, which no
-        # process of the box made.
+        # from the image, with the image's owners. A directory is such
+        # a copy, made by no box process, when the topmost image layer
+        # holding its path has a directory there with the same owners.
         lowers = {
             host.succeed(f"podman inspect -f '{{{{.GraphDriver.Data.UpperDir}}}}' {c}").strip():
             host.succeed(f"podman inspect -f '{{{{.GraphDriver.Data.LowerDir}}}}' {c}").strip().split(":")
@@ -206,9 +205,8 @@ def dropped(counter):
 
 with subtest("every box reaches its host's resolver"):
     # Without this, a box with no network at all passes every
-    # refusal below.
-    # One listener per address: the host's own resolver stub holds
-    # 127.0.0.53:53, so a listener on every address cannot bind.
+    # refusal below. One listener per address: the host's resolver
+    # stub holds 127.0.0.53:53, so a wildcard listener cannot bind.
     for name in boxes:
         host.succeed(f"systemd-run --unit=resolver-probe-{machine_of(name)} {nc} -lk {host_addresses[name]} 53")
     for name in boxes:
@@ -224,9 +222,9 @@ with subtest("a box reaches no other port of its host"):
 
 with subtest("a box reaches no private address past its host"):
     # A route makes the host forward the attempt, so it meets the
-    # forward chain rather than failing for want of a route.
-    # A box on a routed segment reaches 10.0.0.0/8 through the
-    # segment's router, so it tries a private range outside it.
+    # forward chain instead of failing for lack of a route. A box on
+    # a routed segment reaches 10.0.0.0/8 through the segment's
+    # router, so it tries a private range outside it.
     routed = any(s["gateway"] for s in me["segments"])
     target = "192.168.99" if routed else "10.99.0"
     host.succeed(f"ip route add {target}.0/24 dev eth1")

@@ -1,15 +1,13 @@
 # The nftables rules in front of a host's boxes, under `config.bulkhead.lib`.
 {lib, ...}: {
   config.bulkhead.lib = {
-    # Only the proxy and declared edges reach a box. The table is its own,
-    # apart from networking.firewall, which a host may run without, and from
-    # the iptables rules of docker and CNI. A drop here holds whatever those
+    # Only the proxy and declared edges reach a box. The table stays apart
+    # from networking.firewall, which a host may run without, and from the
+    # iptables rules of docker and CNI. A drop here holds whatever those
     # accept.
     #
-    # `boxes` maps a box to its fence (fenceOf), `segments` lists their LAN
-    # links, `nativeEdges` the edges of native services (nativeEdges),
-    # `unitUser` names the user a native service's unit runs as, and
-    # `proxyUser` the user of the host's proxy, or null.
+    # `unitUser` maps a native service to the user its unit runs as;
+    # `proxyUser` is the user of the host's proxy, or null.
     fenceRules = {
       pkgs,
       boxes,
@@ -35,8 +33,8 @@
           # rename, so a source other than its own is dropped there. The edges
           # below match on the source and rely on this.
           counter spoofed {}
-          # What a box sent to its host or to a private address past it, which
-          # the chains below drop.
+          # Packets from a box to its host or to a private address past it,
+          # which the chains below drop.
           counter host {}
           counter private {}
 
@@ -48,12 +46,11 @@
           boxes)}
           }
 
-          # From a box to this host: its resolver and the proxy, which admits a
-          # box only where a client from outside may go (its gates, see
-          # `bulkhead.gates`). Every other port the host opens, on any address, stays
-          # shut to it. A box's address on a LAN segment reaches the host
-          # with multicast only, on whatever interface it arrives, including
-          # back through a router from a routed segment.
+          # From a box to this host: only the resolver and the proxy. The proxy
+          # admits a box only where an outside client may go, or where a gate
+          # (`bulkhead.gates`) lets it in. A box's LAN segment address reaches the host
+          # with multicast only, on any interface, including back through a
+          # router from a routed segment.
           chain input {
             type filter hook input priority filter; policy accept;
             ${lib.optionalString (segments != []) ''
@@ -101,14 +98,13 @@
           # and `lan` addresses.
           chain forward {
             type filter hook forward priority filter; policy accept;
-            # Past this host a box reaches public addresses only. A private one,
-            # on the LAN, the tailnet or another host, would see it under this
-            # host's address and take it for an internal client. Boxes on this
-            # host are in `addresses` and keep their edges below. A cross-host
-            # entry point on another host admits one domain from this host's
-            # tailnet address.
-            # An edge over the LAN reaches one port at another host's `lan`
-            # address.
+            # Past this host a box reaches public addresses only. A private
+            # one (LAN, tailnet, another host) would see this host's address
+            # and take the box for an internal client. Two exceptions come
+            # first: a cross-host entry point on another host, which admits
+            # one domain from this host's tailnet address, and an edge over
+            # the LAN to one port at another host's `lan` address. Boxes on
+            # this host are in `addresses` and keep their edges below.
             ${lib.concatStrings (lib.mapAttrsToList (_: b:
           lib.concatMapStrings (d: ''
             iifname "${b.veth}" ip saddr ${b.address} ip daddr ${d.address} tcp dport ${toString d.port} accept
@@ -140,13 +136,11 @@
         }
         ${lib.optionalString (segments != []) ''
 
-          # A box's link on a LAN segment (`segments`), at its port on the
-          # host's bridge. The bridge family sees every frame there, so the box
-          # cannot widen this from inside, whatever its own network namespace
-          # allows it. A box sends only with the MAC and IPv4 address the host
-          # gave it, to what it reaches there (its segment's subnet, or the
-          # house network on a routed segment), multicast and broadcast; it
-          # hears only what it reaches; ARP passes; anything else, IPv6
+          # A box's link on a LAN segment, at its port on the host's bridge.
+          # The bridge family sees every frame there, so the box cannot widen
+          # these rules from inside. A box sends only with its assigned MAC
+          # and IPv4 address, to its `reach`, multicast and broadcast. It
+          # hears only from its `reach`. ARP passes; everything else, IPv6
           # included, stops.
           # Unicast between the box and its host stops in both directions: the
           # host reaches a box through the proxy and declared edges only, and

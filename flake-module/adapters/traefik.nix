@@ -128,11 +128,10 @@ in {
         // lib.optionalAttrs (middlewares != {}) {inherit middlewares;};
 
       # A cross-host entry point per edge from a box on another host to a
-      # service routed here: an entry point that serves the target's domain to
-      # the source host's tailnet address and nothing else. The source host
-      # leads the box's port 443 to this host's tailnet address at the entry
-      # point's port. The entry point listens on every address, because Traefik may start before
-      # tailscaled holds the tailnet address; the allow list is the gate.
+      # service routed here. It serves the target's domain to the source
+      # host's tailnet address only. It listens on every address because
+      # Traefik may start before tailscaled holds the tailnet address; the
+      # allow list is the gate.
       services.traefik.staticConfigOptions = lib.mkIf (crossHostEntryPoints != []) {
         entryPoints = lib.listToAttrs (map (d:
           lib.nameValuePair d.name ({address = ":${toString d.port}";}

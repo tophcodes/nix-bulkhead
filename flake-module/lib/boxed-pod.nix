@@ -7,58 +7,43 @@
   lib' = config.bulkhead.lib;
 in {
   config.bulkhead.lib = {
-    # Both halves of a service that runs as a pod of upstream images, shaped
-    # like mkBoxedService.
+    # A service that runs as a pod of upstream images. Returns
+    # `{ service; nixos; }` like mkBoxedService.
     #
-    # `containers` is a function of `{ edges, pkgs }` that returns the pod's
-    # containers by name, each a `virtualisation.oci-containers.containers`
-    # entry. Each runs as a podman container and a unit of its own,
-    # `podman-box-<service>-<name>`, and restarts with the box. Its image
-    # comes from the store, through `imageFile` (`dockerTools.pullImage`,
-    # pinned by digest) or `imageStream`; podman pulls nothing.
+    # `containers` is a function of `{ edges, pkgs }` that returns
+    # `virtualisation.oci-containers.containers` entries by name. Each runs as
+    # the unit `podman-box-<service>-<name>` and restarts with the box. Its
+    # image comes from the store through `imageFile` or `imageStream`; podman
+    # pulls nothing. A container that sets its own network, ports, user
+    # namespace, cgroup, capabilities or security options fails evaluation.
     #
-    # Every container of the box joins the box's network namespace, runs in
-    # the box's fixed ID range and in its tier's slice, and keeps podman's
-    # default capabilities and system call filter. A container that sets its
-    # own network, ports, user namespace, cgroup, capabilities or security
-    # options fails the evaluation.
+    # The containers share the box's namespaces without a podman pod: podman
+    # places a pod's cgroup at the top of the hierarchy, where a nested slice
+    # such as box-normal.slice is not, and fails to start it.
     #
-    # The containers share these without a podman pod: podman places a pod's
-    # cgroup at the top of the hierarchy, where a nested slice such as
-    # box-normal.slice is not, and fails to start it.
-    #
-    # `data` is created and backed up as in mkBoxedService, and bound into no
-    # container by itself: a container mounts it in `volumes`. A missing
-    # directory below it that a container mounts is created by the box's root.
+    # `data` is created and backed up as in mkBoxedService. A container mounts
+    # it through `volumes`; the box's root creates missing directories below.
     #
     # `credentials.<id>` lands read-only at /run/secrets/<id> in every
-    # container of the box, owned by its `uid` in the box.
+    # container, owned by its `uid`.
     #
-    # Every container takes the host's time zone in `TZ` unless it sets its
-    # own.
+    # `ready` is a command run in the container. The unit counts as started
+    # once it exits 0 and fails after five minutes. `dependsOn` names
+    # containers of the same box that start first; this one stops with them.
     #
-    # `ready`, a command run in the container, makes its unit count as started
-    # only once the command exits 0, for at most five minutes; a database
-    # names its client's ping. `dependsOn` names containers of the same box
-    # whose units must have started first, and stops this one with them.
+    # `hostIds = { uid; gid; reason; }` runs the box without a user namespace,
+    # as that host user and group, which must not be root. It is for data the
+    # box cannot own under its own IDs, such as NFS shares on a NAS. `data`
+    # and the credentials then belong to that user.
     #
-    # `hostIds`, `{ uid; gid; reason; }`, runs the box without a user
-    # namespace of its own: every container runs as that host user and group,
-    # which must not be root, and sets no `user` of its own. The runtime allows
-    # this only for a box that cannot own its data under its own IDs, such as
-    # on a NAS's NFS shares, and `reason` says why. `data` then belongs to
-    # that user, and so do the credentials.
+    # `lowPorts = true` sets net.ipv4.ip_unprivileged_port_start to 0 in the
+    # pod's network namespace, for protocols on fixed ports such as SMTP and
+    # IMAP. The host's user namespace owns that network namespace, so the
+    # box's root cannot change the setting.
     #
-    # `lowPorts`, when true, lets the pod's containers bind ports below 1024:
-    # the host sets net.ipv4.ip_unprivileged_port_start to 0 in the pod's
-    # network namespace, which the host's user namespace owns and the box's
-    # root cannot change. It is for a protocol whose clients dial a fixed
-    # port, such as SMTP and IMAP, and leaves every other namespace as it is.
-    #
-    # `test`, when given, is a function of `{ edges, pkgs }` like `containers`,
-    # whose containers replace those of the same name in the box checks only,
-    # for a service that opens its ports only once data the check host lacks
-    # configures them.
+    # `test` works like `containers`. Its containers replace those of the
+    # same name in the box checks only, for a service whose ports depend on
+    # data the check host lacks.
     mkBoxedPod = {
       name,
       containers,
@@ -93,8 +78,8 @@ in {
         if hostIds == null
         then ["--uidmap=${range}" "--gidmap=${range}"]
         else ["--user=${toString hostIds.uid}:${toString hostIds.gid}"];
-      # Each sets what the box sets for all of its containers, or widens what
-      # podman confines a container to.
+      # Options the box sets for all its containers, or that widen podman's
+      # confinement.
       forbidden =
         ["--network" "--net" "--pod" "--userns" "--uidmap" "--gidmap" "--cap-add" "--privileged" "--security-opt" "--cgroup-parent" "--cgroupns" "--oom-score-adj" "--passwd"]
         ++ lib.optionals (hostIds != null) ["--user" "-u"];
@@ -110,16 +95,14 @@ in {
         then spec.imageFile
         else spec.imageStream or null;
       image = spec: spec.image or "${(source spec).imageName}:${(source spec).imageTag}";
-      # Loads a container's image into podman once per store path. A store
-      # path changes with the image's content, while a tag stays when only
-      # the digest of a pulled image moves, so the marker names the path.
-      # nixpkgs' own step loads the image on every start, which takes minutes
-      # for an image of several GiB and stalls an activation that restarts it.
+      # Loads a container's image into podman once per store path. The marker
+      # names the path because a tag can stay while a pulled image's digest
+      # moves. nixpkgs' own step loads the image on every start, which takes
+      # minutes for an image of several GiB and stalls an activation.
       #
-      # An uncompressed image tar, as dockerTools.pullImage writes one, enters
-      # the host's closure compressed with zstd, which `podman load` reads
-      # as it is. A pulled image shrinks to about a third, on the wire to the
-      # host and in its store.
+      # An uncompressed tar from dockerTools.pullImage is stored compressed
+      # with zstd, which `podman load` reads directly, at about a third of
+      # its size.
       loadImage = pkgs: spec: let
         podman = "${pkgs.podman}/bin/podman";
         file =
@@ -161,8 +144,8 @@ in {
         # Directories below `data` that a container mounts. podman refuses to
         # bind a source that does not exist.
         dataMounts = lib.optionals (data != null) (lib.filter (lib.hasPrefix "${data}/") sources);
-        # Host directories outside `data` a container mounts; not a podman
-        # volume, which has no leading slash, and not a store path.
+        # Host directories outside `data` that a container mounts, without
+        # podman volumes (no leading slash) and store paths.
         hostMounts = lib.filter (s: lib.hasPrefix "/" s && !(data != null && (s == data || lib.hasPrefix "${data}/" s)) && !(lib.hasPrefix builtins.storeDir s)) sources;
       in {
         imports =
@@ -177,9 +160,9 @@ in {
                   serviceConfig =
                     {
                       Slice = common.slice;
-                      # systemd's default of 100 ms between restarts spends the
-                      # five starts its start limit allows in ten seconds on a
-                      # container that fails at once, before anyone sees why.
+                      # With systemd's default of 100 ms, a container that fails
+                      # at once uses up the start limit (five starts in ten
+                      # seconds) before anyone sees why.
                       RestartSec = lib.mkDefault 5;
                     }
                     // lib.optionalAttrs (spec ? ready) {
@@ -233,10 +216,9 @@ in {
             }) (spec.dependsOn or []))
           specs);
 
-        # The box's network, built as nixos-containers builds a NixOS box's:
-        # a veth pair `ve-<machine>` with the box's two addresses, so the
-        # firewall in front of the boxes treats both forms alike. The network
-        # namespace is named after the machine.
+        # The box's network, built like a NixOS box's so the firewall treats
+        # both forms alike: a veth pair `ve-<machine>` with the box's two
+        # addresses, and a network namespace named after the machine.
         systemd.services.${unit} = {
           description = "Network and data of box ${name}";
           wantedBy = ["multi-user.target"];
@@ -257,9 +239,9 @@ in {
             )}
             ${lib.optionalString (dataMounts != []) "${pkgs.util-linux}/bin/setpriv --reuid=${toString owner.uid} --regid=${toString owner.gid} --clear-groups ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArgs dataMounts}"}
             # Deleting the veth removes both ends at once. `netns del` only
-            # drops the name; the kernel tears the namespace and its end of
-            # the pair down later, which takes over 15 s when every box on
-            # the host stops together, and a new `ve-` would collide with it.
+            # drops the name, and the kernel tears down the namespace and its
+            # end of the pair later. That takes over 15 s when every box on
+            # the host stops together, and a new `ve-` link collides with it.
             ${ip} link del ${veth} 2>/dev/null || true
             ${ip} netns del ${machine} 2>/dev/null || true
             ${ip} netns add ${machine}
@@ -318,15 +300,14 @@ in {
                 ++ [
                   "--cgroup-parent=${common.slice}"
                   "--oom-score-adj=${toString lib'.oomScoreAdjust.${declared.tier}}"
-                  # Otherwise podman adds the `user` of a container to the
-                  # image's /etc/passwd and /etc/group when the image lacks it,
-                  # and writes both into the container's layer as host root.
+                  # Otherwise podman adds a missing `user` to the image's
+                  # /etc/passwd and /etc/group, writing both into the
+                  # container's layer as host root.
                   "--passwd=false"
-                  # An image's own health check runs as a transient systemd
-                  # unit from the container's first second on. Its first run
-                  # fails while a slow service starts, and a switch that finds
-                  # a failed unit fails the deploy. Nothing on the host reads
-                  # the health status.
+                  # An image's health check runs as a transient systemd unit
+                  # from the first second. It fails while a slow service
+                  # starts, and a switch that finds a failed unit fails the
+                  # deploy. Nothing on the host reads the health status.
                   "--no-healthcheck"
                 ]
                 ++ spec.extraOptions or [];

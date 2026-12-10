@@ -1,11 +1,9 @@
 # The service declaration: one entry per service under `flake.services`,
 # from which the box runtime derives a box, its routes and its fence.
 #
-# This module declares the fields the runtime reads. The importing flake
-# extends the same submodule with fields of its own, such as DNS records or a
-# login in front of a route, by declaring `flake.services` again: the module
-# system merges both declarations, and `runtime` takes the union of every
-# declared enum.
+# This module declares the fields the runtime reads. The importing flake adds
+# its own by declaring `flake.services` again; `runtime` takes the union of
+# every declared enum.
 {
   config,
   lib,

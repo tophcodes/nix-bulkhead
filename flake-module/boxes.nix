@@ -1,11 +1,7 @@
-# Services that run in a box, declared by name. Each entry under
-# `flake.boxes` is the argument set of mkBoxedService, each entry under
-# `flake.pods` that of mkBoxedPod, without `name`: the attribute name is the
-# service's name. Both emit `flake.services.<name>` and
-# `flake.modules.nixos.<name>`, so the importing flake also imports
-# flake-parts' `flakeModules.modules`.
-#
-# The entries stay raw: mkBoxedService and mkBoxedPod validate their arguments.
+# Services that run in a box, by name. Each entry emits
+# `flake.services.<name>` and `flake.modules.nixos.<name>`, so the importing
+# flake also imports flake-parts' `flakeModules.modules`. The entries stay
+# raw: mkBoxedService and mkBoxedPod validate their arguments.
 {
   lib,
   config,

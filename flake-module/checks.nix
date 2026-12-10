@@ -94,11 +94,10 @@ in {
       print(json.dumps(out))
     '';
 
-    # What the check runs inside a pod: a container of its own in the box's
-    # network and ID range, under podman's default confinement as the box's
-    # containers are, so a check does not
-    # depend on the tools a service's image ships. The probe and the tools sit
-    # at their store paths, which the image carries.
+    # What the check runs inside a pod: its own container in the box's
+    # network and ID range, under the same confinement as the box's
+    # containers, so a check does not depend on the tools a service's image
+    # ships. The image carries the probe and the tools at their store paths.
     probeImage = pkgs.dockerTools.streamLayeredImage {
       name = "box-probe";
       tag = "latest";
@@ -137,8 +136,7 @@ in {
                 tls = null;
                 allowList = _: ["127.0.0.1/32"];
               };
-              # The port the host's firewall opens for its proxy, as a
-              # proxy's own configuration does.
+              # Opened as a proxy's own configuration would.
               networking.firewall.allowedTCPPorts = [80];
             }
             ++ map (n: hostModulesOf.${n}) present;
@@ -147,10 +145,10 @@ in {
           # file at its path, with the owner the backend would give it.
           bulkhead.secretPath = n: "/run/box-secrets/${n}";
 
-          # Every credential holds the same value, unless it states its own
-          # `test` value. It is shaped as an email address, which a service
-          # that validates a login identifier at start accepts, and is a valid
-          # password or token as well.
+          # Every credential holds the same value unless it states its own
+          # `test` value. The value is an email address, which passes a
+          # service that validates a login identifier at start, and also
+          # works as a password or token.
           systemd.tmpfiles.rules = let
             tests = lib.concatMapAttrs (_: b: b.testCredentials) config.bulkhead.boxes;
             orRoot = v:
@@ -160,13 +158,13 @@ in {
           in
             lib.mapAttrsToList (n: s: "f ${s.path} 0400 ${orRoot s.owner} ${orRoot s.group} - ${tests.${n} or "test-credential@example.org"}")
             config.bulkhead.secrets
-            # nixos-containers binds both into every box; a host with a
-            # read-only store image has neither.
             # The host directories a pod binds, such as a NAS's shares,
             # writable by every box.
             ++ map (p: "d ${p} 0777 root root -") (lib.concatMap (b: b.mounts) (lib.attrValues config.bulkhead.boxes))
             # The devices a pod is handed, as /dev/null under their names.
             ++ map (p: "c ${p} 0666 root root - 1:3") (lib.concatMap (b: b.devices) (lib.attrValues config.bulkhead.boxes))
+            # nixos-containers binds both into every box; a host with a
+            # read-only store image has neither.
             ++ [
               "d /nix/var/nix/db 0755 root root -"
               "d /nix/var/nix/daemon-socket 0755 root root -"
@@ -204,9 +202,9 @@ in {
           virtualisation = {
             memorySize = 3072;
             cores = 2;
-            # podman unpacks a pod's images onto this disk, through a copy
-            # in /var/tmp per container. Gramps Web's two containers load its
-            # 1.8 GiB image at once and write about 15 GiB doing so.
+            # podman unpacks a pod's images onto this disk through a copy in
+            # /var/tmp per container. Gramps Web's two containers load its
+            # 1.8 GiB image at once and write about 15 GiB.
             diskSize = 24576;
             # The default store, an overlay over 9p, cannot be cloned into a
             # box: nspawn fails with "Failed to clone /nix/store". A store

@@ -38,8 +38,6 @@ in {
       "CAP_SYS_TTY_CONFIG"
     ];
 
-    # What a NixOS container drops of nspawn's default set: all it does not
-    # keep.
     droppedCapabilities = lib.subtractLists lib'.keptCapabilities lib'.nspawnCapabilities;
 
     # podman's eleven default capabilities, the whole set a container in a
@@ -59,10 +57,10 @@ in {
       "CAP_SYS_CHROOT"
     ];
 
-    # The set a NixOS box holds: podman's default set, plus CAP_SYS_ADMIN and
-    # CAP_SYS_PTRACE, without which systemd in the box starts sandboxed units
-    # unsandboxed or not at all, and CAP_NET_ADMIN. The box's init sets its
-    # own address with it and fails to start without it; the user namespace
+    # The set a NixOS box holds: podman's default set plus three. Without
+    # CAP_SYS_ADMIN and CAP_SYS_PTRACE, systemd in the box starts sandboxed
+    # units unsandboxed or not at all. The box's init sets its own address
+    # with CAP_NET_ADMIN and fails to start without it; the user namespace
     # limits it to the box's own network. The isolation check fails a box
     # whose bounding set holds anything else.
     keptCapabilities =
