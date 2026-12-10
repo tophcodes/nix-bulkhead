@@ -15,26 +15,40 @@ in {
   };
 
   config.bulkhead.lib = lib.fix (final: {
-    # What a NixOS container keeps of systemd-nspawn's default capabilities:
-    # podman's default set, plus CAP_SYS_ADMIN and CAP_SYS_PTRACE, without
-    # which systemd in the box starts sandboxed units unsandboxed or not at all,
-    # and CAP_NET_ADMIN, which nspawn adds for the box's own network (measured
-    # on nspawn 260 against podman 5.8).
-    droppedCapabilities = [
+    # systemd-nspawn's default capability set (measured on nspawn 260), to
+    # which it adds CAP_NET_ADMIN for a container with a network of its own.
+    nspawnCapabilities = [
       "CAP_AUDIT_CONTROL"
       "CAP_AUDIT_WRITE"
+      "CAP_CHOWN"
+      "CAP_DAC_OVERRIDE"
       "CAP_DAC_READ_SEARCH"
+      "CAP_FOWNER"
+      "CAP_FSETID"
       "CAP_IPC_OWNER"
+      "CAP_KILL"
       "CAP_LEASE"
       "CAP_LINUX_IMMUTABLE"
       "CAP_MKNOD"
+      "CAP_NET_BIND_SERVICE"
       "CAP_NET_BROADCAST"
       "CAP_NET_RAW"
+      "CAP_SETFCAP"
+      "CAP_SETGID"
+      "CAP_SETPCAP"
+      "CAP_SETUID"
+      "CAP_SYS_ADMIN"
       "CAP_SYS_BOOT"
+      "CAP_SYS_CHROOT"
       "CAP_SYS_NICE"
+      "CAP_SYS_PTRACE"
       "CAP_SYS_RESOURCE"
       "CAP_SYS_TTY_CONFIG"
     ];
+
+    # What a NixOS container drops of nspawn's default set: all it does not
+    # keep.
+    droppedCapabilities = lib.subtractLists final.keptCapabilities final.nspawnCapabilities;
 
     # podman's eleven default capabilities, the whole set a container in a
     # boxed pod holds. The isolation check fails a pod whose containers hold
@@ -53,11 +67,12 @@ in {
       "CAP_SYS_CHROOT"
     ];
 
-    # The set a NixOS box may hold after the drop above: podman's default
-    # set, the two systemd in the box needs, and CAP_NET_ADMIN. The box's init
-    # sets its own address with it and fails to start without it; the user
-    # namespace limits it to the box's own network. The isolation check fails
-    # a box whose bounding set holds anything else.
+    # The set a NixOS box holds: podman's default set, plus CAP_SYS_ADMIN and
+    # CAP_SYS_PTRACE, without which systemd in the box starts sandboxed units
+    # unsandboxed or not at all, and CAP_NET_ADMIN. The box's init sets its
+    # own address with it and fails to start without it; the user namespace
+    # limits it to the box's own network. The isolation check fails a box
+    # whose bounding set holds anything else.
     keptCapabilities =
       final.podCapabilities
       ++ [
