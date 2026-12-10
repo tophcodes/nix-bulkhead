@@ -343,6 +343,67 @@ in {
         '';
       });
 
+    # The edges `source` declares whose `kind` is among `kinds`.
+    edgesOfKind = source: kinds: lib.filter (edge: lib.elem edge.kind kinds) (final.edgesOf source);
+
+    # The target's `lan` address of an edge over the LAN from `source`, and
+    # the number there that leads to the edge's port.
+    lanEndpoint = source: edge: let
+      inherit (config.flake.services.${edge.service}) lan;
+      numbers = lib.attrNames (lib.filterAttrs (_: p: p == edge.port) (lan.ports or {}));
+    in
+      if numbers == []
+      then throw "box '${source}' reaches '${edge.service}:${edge.port}' over the LAN, which '${edge.service}' forwards from no `lan` port"
+      else {
+        inherit (lan) address;
+        port = lib.toInt (lib.head numbers);
+      };
+
+    # What the fence on a box's host and the box checks read of box `name`,
+    # derived from its declaration: its placement, and
+    #
+    # - `address`, where the box answers;
+    # - `reaches`, its direct edges to boxes on its host;
+    # - `doors`, its edges to another host: that host's tailnet address and
+    #   the port of the door its proxy keeps for the edge;
+    # - `lanEdges`, its edges over the LAN: the target's `lan` address and the
+    #   port there;
+    # - `segments`, its links on LAN segments (segmentsOf);
+    # - `lan`, its own `lan` address, one entry per forwarded port: `port` at
+    #   the address leads to `target` in the box.
+    fenceOf = name: let
+      placement = final.placementOf name;
+      declared = config.flake.services.${name};
+    in
+      placement
+      // {
+        address = placement.localAddress;
+        reaches = map (edge: {
+          address = (final.placementOf edge.service).localAddress;
+          port = edge.number;
+        }) (final.edgesOfKind name ["direct"]);
+        doors = map (edge: let
+          host = lib.head config.flake.services.${edge.service}.hosts;
+          address = final.tailnetOf host;
+        in {
+          address =
+            if address == null
+            then throw "box '${name}' reaches '${edge.service}' on '${host}', which declares no bulkhead.addresses.tailnet for the door"
+            else address;
+          port = final.doorPort name edge.service;
+        }) (final.edgesOfKind name ["door"]);
+        lanEdges = map (final.lanEndpoint name) (final.edgesOfKind name ["lan"]);
+        segments = final.segmentsOf name declared.segments;
+        lan = lib.optionals (declared.lan != null) (lib.mapAttrsToList (port: target: {
+            inherit (declared.lan) interface address;
+            port = lib.toInt port;
+            target =
+              declared.ports.${target}
+              or (throw "box '${name}' forwards its `lan` port ${port} to '${target}', which it does not list in `ports`");
+          })
+          declared.lan.ports);
+      };
+
     # What a host that runs boxes needs once, however many boxes it runs. Every
     # box module imports it; the `key` makes the module system keep one copy.
     hostModule = {
@@ -351,7 +412,8 @@ in {
       pkgs,
       ...
     }: let
-      boxes = config.bulkhead.boxes;
+      # Each box on this host, with what its declaration derives (fenceOf).
+      boxes = lib.mapAttrs (name: b: b // final.fenceOf name) config.bulkhead.boxes;
       addresses = lib.mapAttrsToList (_: b: b.address) boxes;
       segments = lib.concatMap (b: b.segments) (lib.attrValues boxes);
       nativeEdges = final.nativeEdges config.bulkhead.nativeServices;
@@ -385,7 +447,7 @@ in {
           chain prerouting {
             type filter hook prerouting priority raw; policy accept;
             ${lib.concatStrings (lib.mapAttrsToList (_: b: ''
-            iifname "ve-${b.machine}" ip saddr != ${b.address} counter name spoofed drop
+            iifname "${b.veth}" ip saddr != ${b.address} counter name spoofed drop
           '')
           boxes)}
           }
@@ -432,7 +494,7 @@ in {
           '')
           b.lan
           + lib.concatMapStrings (d: ''
-            iifname "ve-${b.machine}" ip saddr ${b.address} ip daddr ${d.address} tcp dport 443 dnat ip to ${d.address}:${toString d.port}
+            iifname "${b.veth}" ip saddr ${b.address} ip daddr ${d.address} tcp dport 443 dnat ip to ${d.address}:${toString d.port}
           '')
           b.doors)
         boxes)}
@@ -451,7 +513,7 @@ in {
             # address.
             ${lib.concatStrings (lib.mapAttrsToList (_: b:
           lib.concatMapStrings (d: ''
-            iifname "ve-${b.machine}" ip saddr ${b.address} ip daddr ${d.address} tcp dport ${toString d.port} accept
+            iifname "${b.veth}" ip saddr ${b.address} ip daddr ${d.address} tcp dport ${toString d.port} accept
           '')
           (b.doors ++ b.lanEdges))
         boxes)}
@@ -671,21 +733,18 @@ in {
         internal = true;
         default = {};
         description = ''
-          The boxes on this host by service name, with the address each answers
-          on and the edges it opens to other boxes.
+          The boxes on this host by service name, with what the host knows of
+          each beyond its declaration. fenceOf derives the rest.
         '';
         type = lib.types.attrsOf (lib.types.submodule {
           options = {
             kind = lib.mkOption {type = lib.types.enum ["nixos" "pod"];};
-            address = lib.mkOption {type = lib.types.str;};
-            uidBase = lib.mkOption {type = lib.types.int;};
             # The host user and group a pod without a user namespace runs
             # as, with the reason it states; null for a box with one.
             hostIds = lib.mkOption {
               type = lib.types.nullOr (lib.types.attrsOf lib.types.anything);
               default = null;
             };
-            machine = lib.mkOption {type = lib.types.str;};
             # Whether systemd-resolved answers the box at the host's end of
             # its veth pair. A service that brings its own resolver for the
             # box turns this off and binds that address itself.
@@ -737,54 +796,6 @@ in {
             testCredentials = lib.mkOption {
               type = lib.types.attrsOf lib.types.str;
               default = {};
-            };
-            reaches = lib.mkOption {
-              type = lib.types.listOf (lib.types.submodule {
-                options = {
-                  address = lib.mkOption {type = lib.types.str;};
-                  port = lib.mkOption {type = lib.types.port;};
-                };
-              });
-            };
-            # Edges to a service on another host: the tailnet address of that
-            # host and the port of the door its proxy keeps for this edge.
-            doors = lib.mkOption {
-              type = lib.types.listOf (lib.types.submodule {
-                options = {
-                  address = lib.mkOption {type = lib.types.str;};
-                  port = lib.mkOption {type = lib.types.port;};
-                };
-              });
-              default = [];
-            };
-            # Edges over the LAN to a service on another host: that service's
-            # `lan` address and the port there.
-            lanEdges = lib.mkOption {
-              type = lib.types.listOf (lib.types.submodule {
-                options = {
-                  address = lib.mkOption {type = lib.types.str;};
-                  port = lib.mkOption {type = lib.types.port;};
-                };
-              });
-              default = [];
-            };
-            # The box's links on LAN segments, as segmentsOf derives them.
-            segments = lib.mkOption {
-              type = lib.types.listOf (lib.types.attrsOf lib.types.anything);
-              default = [];
-            };
-            # The service's `lan` address, one entry per forwarded port: `port`
-            # at the address leads to `target` in the box.
-            lan = lib.mkOption {
-              type = lib.types.listOf (lib.types.submodule {
-                options = {
-                  interface = lib.mkOption {type = lib.types.str;};
-                  address = lib.mkOption {type = lib.types.str;};
-                  port = lib.mkOption {type = lib.types.port;};
-                  target = lib.mkOption {type = lib.types.port;};
-                };
-              });
-              default = [];
             };
           };
         });
@@ -877,7 +888,7 @@ in {
         # not set, so a box loses its host end of the veth pair. The first
         # matching file wins; the boxes' links stay with the box units.
         systemd.network.networks."10-boxes" = lib.mkIf config.systemd.network.enable {
-          matchConfig.Name = lib.mapAttrsToList (_: b: "ve-${b.machine}") boxes ++ map (s: s.port) segments;
+          matchConfig.Name = lib.mapAttrsToList (_: b: b.veth) boxes ++ map (s: s.port) segments;
           linkConfig.Unmanaged = true;
         };
 
@@ -888,9 +899,9 @@ in {
         # resolver there already.
         services.resolved.settings.Resolve.DNSStubListenerExtra =
           lib.mkIf (config.services.resolved.enable && !config.services.coredns.enable)
-          (lib.mapAttrsToList (n: _: (final.placementOf n).hostAddress) (lib.filterAttrs (_: b: b.hostResolver) boxes));
+          (lib.mapAttrsToList (_: b: b.hostAddress) (lib.filterAttrs (_: b: b.hostResolver) boxes));
         networking.firewall.interfaces = lib.mapAttrs' (_: b:
-          lib.nameValuePair "ve-${b.machine}" {
+          lib.nameValuePair b.veth {
             allowedUDPPorts = [53];
             allowedTCPPorts = [53];
           })
@@ -1063,26 +1074,13 @@ in {
       # Bound out here: the NixOS module below shadows `config` with its own.
       services = config.flake.services;
       declared = services.${name};
-      segments = final.segmentsOf name declared.segments;
+      inherit (final.fenceOf name) segments;
       # The entry of `bulkhead.secrets` that holds credential `id`.
       secret = id: "box-${name}-${id}";
       # The slice of the box's tier (`tier`).
       slice = "box-${declared.tier}.slice";
-      # The edges this box declares, each with its `kind` (edgeKind).
-      ofKind = kinds: lib.filter (edge: lib.elem edge.kind kinds) (final.edgesOf name);
+      ofKind = final.edgesOfKind name;
       lanEdges = ofKind ["lan"];
-      # The target's `lan` address and the number there that leads to the
-      # edge's port.
-      lanEndpoint = edge: let
-        inherit (services.${edge.service}) lan;
-        numbers = lib.attrNames (lib.filterAttrs (_: p: p == edge.port) (lan.ports or {}));
-      in
-        if numbers == []
-        then throw "box '${name}' reaches '${edge.service}:${edge.port}' over the LAN, which '${edge.service}' forwards from no `lan` port"
-        else {
-          inherit (lan) address;
-          port = lib.toInt (lib.head numbers);
-        };
       localEdges = ofKind ["proxy"];
       # The edges the proxy on this host carries.
       proxyEdges = ofKind ["proxy" "runtime"];
@@ -1104,7 +1102,7 @@ in {
           if edge == null
           then throw "box '${name}' reads the address of ${target}:${port} but declares no edge to it; add it to `reaches`"
           else if edge.kind == "lan"
-          then let e = lanEndpoint edge; in "${e.address}:${toString e.port}"
+          then let e = final.lanEndpoint name edge; in "${e.address}:${toString e.port}"
           else if edge.kind == "direct"
           then "${(final.placementOf target).localAddress}:${toString edge.number}"
           else if edge.kind == "runtime" && !(lib.elem svc.runtime cfg.proxiedRuntimes)
@@ -1174,38 +1172,12 @@ in {
 
         bulkhead.boxes.${name} = {
           inherit kind data apps unconfined hostIds;
-          inherit (placement) uidBase machine;
-          address = placement.localAddress;
           credentials = lib.optionalAttrs (kind == "pod") (lib.mapAttrs (id: c: {
               inherit (config.bulkhead.secrets.${secret id}) path;
               owner = final.podOwner placement hostIds c;
             })
             credentials);
           testCredentials = lib.mapAttrs' (id: c: lib.nameValuePair (secret id) c.test) (lib.filterAttrs (_: c: c.test != null) credentials);
-          reaches = map (edge: {
-            address = (final.placementOf edge.service).localAddress;
-            port = edge.number;
-          }) (ofKind ["direct"]);
-          doors = map (edge: let
-            host = lib.head services.${edge.service}.hosts;
-            address = final.tailnetOf host;
-          in {
-            address =
-              if address == null
-              then throw "box '${name}' reaches '${edge.service}' on '${host}', which declares no bulkhead.addresses.tailnet for the door"
-              else address;
-            port = final.doorPort name edge.service;
-          }) (ofKind ["door"]);
-          lanEdges = map lanEndpoint lanEdges;
-          inherit segments;
-          lan = lib.optionals (declared.lan != null) (lib.mapAttrsToList (port: target: {
-              inherit (declared.lan) interface address;
-              port = lib.toInt port;
-              target =
-                declared.ports.${target}
-                or (throw "box '${name}' forwards its `lan` port ${port} to '${target}', which it does not list in `ports`");
-            })
-            declared.lan.ports);
         };
 
         bulkhead.secrets = lib.mapAttrs' (id: c:

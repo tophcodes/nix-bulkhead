@@ -10,7 +10,7 @@
   lib,
   ...
 }: let
-  inherit (config.bulkhead.lib) placementOf edgesOf refusedSystemCalls keptCapabilities podCapabilities;
+  inherit (config.bulkhead.lib) placementOf fenceOf edgesOf refusedSystemCalls keptCapabilities podCapabilities;
   inherit (config.flake) services;
   hostModulesOf = config.flake.modules.nixos;
   cfg = config.bulkhead.checks;
@@ -173,7 +173,7 @@ in {
                 Name = s.bridge;
               };
             })
-          (lib.concatMap (b: b.segments) (lib.attrValues config.bulkhead.boxes)));
+          (lib.concatMap (n: (fenceOf n).segments) (lib.attrNames config.bulkhead.boxes)));
 
           # The user the firewall admits as the proxy.
           services.traefik = {
@@ -210,7 +210,7 @@ in {
           import json, re, shlex
 
           box = ${builtins.toJSON name}
-          boxes = json.loads(${builtins.toJSON (builtins.toJSON nodes.host.bulkhead.boxes)})
+          boxes = json.loads(${builtins.toJSON (builtins.toJSON (lib.mapAttrs (n: b: b // fenceOf n) nodes.host.bulkhead.boxes))})
           ports = json.loads(${builtins.toJSON (builtins.toJSON ports)})
           host_addresses = json.loads(${builtins.toJSON (builtins.toJSON hostAddresses)})
           proxy_edges = json.loads(${builtins.toJSON (builtins.toJSON proxyEdges)})

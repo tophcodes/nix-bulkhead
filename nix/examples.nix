@@ -65,7 +65,7 @@ in {
   perSystem = {pkgs, ...}: let
     expect = what: actual: wanted:
       lib.assertMsg (actual == wanted) "${what}: got ${builtins.toJSON actual}, want ${builtins.toJSON wanted}";
-    pod = host.bulkhead.boxes.box-check-pod;
+    pod = host.bulkhead.boxes.box-check-pod // config.bulkhead.lib.fenceOf "box-check-pod";
     podOwner = toString (pod.uidBase + 1000);
     http = host.services.traefik.dynamicConfigOptions.http;
     failed = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
