@@ -17,7 +17,7 @@
   # the example host its checks evaluate.
   outputs = inputs @ {flake-parts, ...}:
     flake-parts.lib.mkFlake {inherit inputs;} (let
-      default = inputs.import-tree ./modules;
+      default = inputs.import-tree ./flake-module;
     in {
       imports = [
         inputs.flake-parts.flakeModules.flakeModules
