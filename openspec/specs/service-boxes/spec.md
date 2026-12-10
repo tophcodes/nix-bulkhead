@@ -80,11 +80,15 @@ When the target of an edge runs on a runtime listed in `bulkhead.proxiedRuntimes
 - **THEN** the box connects to the target's domain on port 443 and the proxy carries the edge
 
 ### Requirement: An edge to another host goes through a cross-host entry point
-For an edge from a box to a service on another host, the target host's proxy SHALL keep one entry point on a separate port that serves the target's domain and admits only the source host's declared tailnet address. The source host SHALL send that box's connections to the target host's port 443 to that entry point. Evaluation SHALL fail when either host declares no `bulkhead.addresses.tailnet` or the target has no domain. An edge declared `via = "lan"` SHALL instead go to the target's `lan` address, at the number there that leads to the edge's port, and the source host SHALL admit the box to that address and port only. Evaluation SHALL fail when such an edge stays on one host or the target forwards no `lan` port to the edge's port.
+For a box with edges to services on another host, the target host's proxy SHALL keep one entry point on a separate port that serves the domain of each of those services and admits only the source host's declared tailnet address. The source host SHALL send that box's connections to the target host's port 443 to that entry point. The entry point is one per box and target host because the source host sees only the target host's address and port of a connection; the domain travels inside TLS. Evaluation SHALL fail when either host declares no `bulkhead.addresses.tailnet` or the target has no domain. An edge declared `via = "lan"` SHALL instead go to the target's `lan` address, at the number there that leads to the edge's port, and the source host SHALL admit the box to that address and port only. Evaluation SHALL fail when such an edge stays on one host or the target forwards no `lan` port to the edge's port.
 
 #### Scenario: A box on one host reaches a service on another
 - **WHEN** a box on host `a` declares an edge to a service on host `b`
 - **THEN** `b`'s proxy serves that service's domain on a dedicated port to `a`'s tailnet address only
+
+#### Scenario: A box on one host reaches two services on another
+- **WHEN** a box on host `a` declares edges to two services on host `b`
+- **THEN** `b`'s proxy serves both domains on one port for that box, and the box reaches each service at its own domain
 
 #### Scenario: A worker dials its coordinator over the LAN
 - **WHEN** a box on host `a` declares an edge `via = "lan"` to port `server` of a service on host `b` whose `lan` forwards 8266 to `server`

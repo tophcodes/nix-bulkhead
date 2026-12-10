@@ -14,13 +14,15 @@
     service = "domain-check";
     hosts.example = {
       lan = "10.77.0.1";
-      tailnet = null;
+      tailnet = "100.77.0.1";
     };
   };
 in {
   flake.services.domain-check = {
     runtime = "nixos";
     hosts = ["example"];
+    # box-check-remote reaches it from another host.
+    ports.http = 8090;
     domain = {
       name = "d.example.test";
       routes.api = {

@@ -59,6 +59,17 @@ in {
 
           services.traefik.enable = true;
           bulkhead.addresses.lan = "10.77.0.1";
+          # The address box-check-remote reaches this host at.
+          bulkhead.addresses.tailnet = "100.77.0.1";
+          # The router of domain-check, the native service box-check-remote
+          # reaches from another host.
+          services.traefik.dynamicConfigOptions.http = {
+            routers.domain-check = {
+              rule = "Host(`d.example.test`)";
+              service = "domain-check";
+            };
+            services.domain-check.loadBalancer.servers = [{url = "http://127.0.0.1:8090";}];
+          };
           bulkhead.traefik.tls.certResolver = "letsencrypt";
         }
       ];

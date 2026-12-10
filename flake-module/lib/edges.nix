@@ -80,35 +80,45 @@ in {
     # to and admits. Null when the host declares none.
     tailnetOf = host: config.flake.nixosConfigurations.${host}.config.bulkhead.addresses.tailnet;
 
-    # The port of the cross-host entry point for one edge between hosts,
+    # The port of the cross-host entry point between a box and a host,
     # derived from both names. The target's host asserts that no two of its
     # cross-host entry points share one.
-    crossHostPort = source: target:
-      20000 + lib.mod (lib.fromHexString (builtins.substring 0 8 (builtins.hashString "sha256" "${source}->${target}"))) 10000;
+    crossHostPort = source: host:
+      20000 + lib.mod (lib.fromHexString (builtins.substring 0 8 (builtins.hashString "sha256" "${source}->${host}"))) 10000;
 
-    # The cross-host entry points the proxy on `host` keeps: one per edge from
-    # a box on another host to a service with a domain on this one.
+    # The hosts that `source`'s edges to other hosts lead to.
+    crossHostTargetHosts = source:
+      lib.unique (map (edge: lib.head config.flake.services.${edge.service}.hosts) (lib'.edgesOfKind source ["crossHost"]));
+
+    # The cross-host entry points the proxy on `host` keeps: one per box on
+    # another host that reaches services with a domain on this one. It serves
+    # the domain of each of those services. One entry point per box and host,
+    # because the box's host tells the box's connections apart by the target
+    # host's address and port 443 only; the domain travels inside TLS.
     crossHostEntryPointsInto = host:
-      lib.concatLists (lib.mapAttrsToList (source: svc:
-        lib.concatMap (edge: let
-          target = config.flake.services.${edge.service};
-        in
-          lib.optional (svc.runtime == "box" && edge.kind == "crossHost" && target.hosts == [host]) {
-            name = "edge-${source}-${edge.service}";
-            inherit source;
-            target = edge.service;
-            domain =
-              target.domain.name
-              or (throw "box '${source}' reaches '${edge.service}' on another host, which needs a domain for its cross-host entry point");
-            port = lib'.crossHostPort source edge.service;
-            from = let
-              address = lib'.tailnetOf (lib.head svc.hosts);
-            in
-              if address == null
-              then throw "host '${lib.head svc.hosts}' declares no bulkhead.addresses.tailnet, which the cross-host entry point for ${source} -> ${edge.service} admits"
-              else address;
-          })
-        (lib'.edgesOf source))
+      lib.concatLists (lib.mapAttrsToList (source: svc: let
+        edges = lib.filter (edge: config.flake.services.${edge.service}.hosts == [host]) (lib'.edgesOfKind source ["crossHost"]);
+        services = lib.unique (map (edge: edge.service) edges);
+      in
+        lib.optional (svc.runtime == "box" && services != []) {
+          name = "edge-${source}";
+          inherit source;
+          targets =
+            map (service: {
+              inherit service;
+              domain =
+                config.flake.services.${service}.domain.name
+                or (throw "box '${source}' reaches '${service}' on another host, which needs a domain for its cross-host entry point");
+            })
+            services;
+          port = lib'.crossHostPort source host;
+          from = let
+            address = lib'.tailnetOf (lib.head svc.hosts);
+          in
+            if address == null
+            then throw "host '${lib.head svc.hosts}' declares no bulkhead.addresses.tailnet, which the cross-host entry point for ${source} -> ${host} admits"
+            else address;
+        })
       config.flake.services);
 
     # The edges from the native services among `names` to boxes, with the
@@ -149,16 +159,15 @@ in {
           address = (lib'.placementOf edge.service).localAddress;
           port = edge.number;
         }) (lib'.edgesOfKind name ["direct"]);
-        crossHostEntryPoints = map (edge: let
-          host = lib.head config.flake.services.${edge.service}.hosts;
+        crossHostEntryPoints = map (host: let
           address = lib'.tailnetOf host;
         in {
           address =
             if address == null
-            then throw "box '${name}' reaches '${edge.service}' on '${host}', which declares no bulkhead.addresses.tailnet for the cross-host entry point"
+            then throw "box '${name}' reaches services on '${host}', which declares no bulkhead.addresses.tailnet for the cross-host entry point"
             else address;
-          port = lib'.crossHostPort name edge.service;
-        }) (lib'.edgesOfKind name ["crossHost"]);
+          port = lib'.crossHostPort name host;
+        }) (lib'.crossHostTargetHosts name);
         lanEdges = map (lib'.lanEndpoint name) (lib'.edgesOfKind name ["lan"]);
         segments = lib'.segmentsOf name declared.segments;
         lan = lib.optionals (declared.lan != null) (lib.mapAttrsToList (port: target: {

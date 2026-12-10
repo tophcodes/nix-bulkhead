@@ -5,8 +5,9 @@
 #
 # - a router and a service per entry of `bulkhead.routes`, by its name;
 # - `bulkhead-allow-<router>`, the allow list of a route that has one;
-# - `edge-<source>-<target>`, the cross-host entry point of an edge from a box
-#   on another host: an entry point, router and allow list.
+# - `edge-<source>`, the cross-host entry point of a box on another host: an
+#   entry point and allow list, and a router `edge-<source>-<target>` for each
+#   service the box reaches here.
 {config, ...}: let
   # Bound out here: the NixOS module below shadows `config` with its own.
   inherit (config.bulkhead.lib) hostModule crossHostEntryPointsInto;
@@ -46,14 +47,16 @@ in {
         // tls
         // lib.optionalAttrs (middlewares != []) {inherit middlewares;})
       routes
-      // lib.listToAttrs (map (d:
-        lib.nameValuePair d.name ({
-            rule = "Host(`${d.domain}`)";
-            service = d.target;
-            entryPoints = [d.name];
-            middlewares = [(file d.name)];
-          }
-          // tls))
+      // lib.listToAttrs (lib.concatMap (d:
+        map (t:
+          lib.nameValuePair "${d.name}-${t.service}" ({
+              rule = "Host(`${t.domain}`)";
+              inherit (t) service;
+              entryPoints = [d.name];
+              middlewares = [(file d.name)];
+            }
+            // tls))
+        d.targets)
       crossHostEntryPoints);
 
     middlewares =
@@ -127,9 +130,9 @@ in {
         }
         // lib.optionalAttrs (middlewares != {}) {inherit middlewares;};
 
-      # A cross-host entry point per edge from a box on another host to a
-      # service routed here. It serves the target's domain to the source
-      # host's tailnet address only. It listens on every address because
+      # A cross-host entry point per box on another host that reaches services
+      # routed here. It serves those services' domains to the source host's
+      # tailnet address only. It listens on every address because
       # Traefik may start before tailscaled holds the tailnet address; the
       # allow list is the gate.
       services.traefik.staticConfigOptions = lib.mkIf (crossHostEntryPoints != []) {
@@ -145,17 +148,19 @@ in {
       assertions = lib.optionals (crossHostEntryPoints != []) ([
           {
             assertion = config.bulkhead.addresses.tailnet != null;
-            message = "boxes on other hosts reach services on ${config.networking.hostName} (${lib.concatMapStringsSep ", " (d: "${d.source} -> ${d.target}") crossHostEntryPoints}), but ${config.networking.hostName} declares no bulkhead.addresses.tailnet for them to connect to";
+            message = "boxes on other hosts reach services on ${config.networking.hostName} (${lib.concatMapStringsSep ", " (d: "${d.source} -> ${lib.concatMapStringsSep "/" (t: t.service) d.targets}") crossHostEntryPoints}), but ${config.networking.hostName} declares no bulkhead.addresses.tailnet for them to connect to";
           }
           {
             assertion = lib.allUnique (map (d: d.port) crossHostEntryPoints);
             message = "two cross-host entry points on ${config.networking.hostName} derive the same port: ${toString (map (d: "${d.name}=${toString d.port}") crossHostEntryPoints)}";
           }
         ]
-        ++ map (d: {
-          assertion = config.services.traefik.dynamicConfigOptions.http.routers ? ${d.target};
-          message = "cross-host entry point ${d.name} leads to the route '${d.target}', which ${config.networking.hostName}'s proxy does not keep";
-        })
+        ++ lib.concatMap (d:
+          map (t: {
+            assertion = config.services.traefik.dynamicConfigOptions.http.routers ? ${t.service};
+            message = "cross-host entry point ${d.name} leads to the route '${t.service}', which ${config.networking.hostName}'s proxy does not keep";
+          })
+          d.targets)
         crossHostEntryPoints);
     };
   };
