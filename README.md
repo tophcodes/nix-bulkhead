@@ -17,47 +17,62 @@ docker-compose, Kubernetes, Nomad and the upstream NixOS container modules.
 ## What a service declares
 
 ```nix
-flake.boxes.notes = {
-  domain.name = "notes.example.org";
-  ports.http = 8080;
-  # notes opens connections to the search service's `http` port.
+flake.boxes.linkding = {
+  domain.name = "links.example.org";
+  ports.http = 9090;
+  # linkding opens connections to the postgres service's `postgres` port.
   reaches = [
     {
-      service = "search";
-      port = "http";
+      service = "postgres";
+      port = "postgres";
     }
   ];
-  data = "/var/lib/notes";
-  confine = ["nginx"];
+  data = "/var/lib/linkding";
+  user = "linkding";
+  confine = ["linkding" "linkding-setup" "linkding-background-tasks"];
+  # The encrypted database password. The example host decrypts no secrets,
+  # so the declaration names /dev/null.
+  credentials.db-password = /dev/null;
 
   box = {
+    config,
     ports,
     edges,
     ...
-  }: {
+  }: let
+    # edges.postgres.postgres is "<address>:<port>" of the postgres box.
+    postgres = lib.splitString ":" edges.postgres.postgres;
+  in {
     system.stateVersion = "26.05";
-    services.nginx = {
+    services.linkding = {
       enable = true;
-      virtualHosts.default = {
-        listen = [
-          {
-            addr = "0.0.0.0";
-            port = ports.http;
-          }
-        ];
-        root = "/var/lib/notes/site";
-        # edges.search.http is "<address>:<port>" of the search box.
-        locations."/search/".proxyPass = "http://${edges.search.http}";
+      address = "0.0.0.0";
+      port = ports.http;
+      database = {
+        type = "postgres";
+        host = lib.head postgres;
+        port = lib.toInt (lib.last postgres);
       };
+      environmentFile = config.box.credentialFiles.linkding-env.path;
+      settings.LD_CSRF_TRUSTED_ORIGINS = "https://links.example.org";
+    };
+    # Writes the password into an environment file before the linkding
+    # units start.
+    box.credentialFiles.linkding-env = {
+      for = ["linkding-setup" "linkding" "linkding-background-tasks"];
+      env.LD_DB_PASSWORD = "db-password";
     };
   };
 };
 ```
 
 `box` is a plain NixOS module, evaluated inside the container with the host's
-package set. The declaration adds no vocabulary on top of NixOS or podman, so
-upstream examples apply without translation. A host runs the service by
-importing `flake.modules.nixos.notes`.
+package set. Past `box.credentialFiles`, which writes credentials into a file
+of the service's own format, the declaration adds no vocabulary on top of
+NixOS or podman, so upstream examples apply without translation. A host runs
+the service by importing `flake.modules.nixos.linkding`.
+[nix/examples.nix](nix/examples.nix) declares `postgres` and `freshrss` next
+to it.
 
 ## What the host derives from it
 

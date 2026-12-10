@@ -30,6 +30,6 @@ The adapter writes into nixpkgs' `services.traefik` options under stable
 names, so a host changes a single router through the module system:
 
 ```nix
-services.traefik.dynamicConfigOptions.http.routers.notes-api.rule =
-  lib.mkForce "Host(`notes.example.org`) && Path(`/api/v1/upload`) && Method(`POST`)";
+services.traefik.dynamicConfigOptions.http.routers.linkding.rule =
+  lib.mkForce "Host(`links.example.org`) && PathPrefix(`/api/bookmarks/`) && Method(`POST`)";
 ```
