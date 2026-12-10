@@ -180,7 +180,7 @@ in {
           default = {};
           example = {vlan30.address = "10.30.0.21/24";};
           description = ''
-            LAN segments the box joins as a device of its own, for a protocol
+            LAN segments the box joins as a separate device, for a protocol
             that finds its peers by multicast, such as SSDP or mDNS, by the name
             of the host's bridge on the segment. The box reaches the segment's
             subnet over that link, and with a `gateway` the house network

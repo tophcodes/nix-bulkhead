@@ -8,7 +8,7 @@
 in {
   config.bulkhead.lib = {
     # systemd-nspawn's default capability set (measured on nspawn 260), to
-    # which it adds CAP_NET_ADMIN for a container with a network of its own.
+    # which it adds CAP_NET_ADMIN for a container with its own network.
     nspawnCapabilities = [
       "CAP_AUDIT_CONTROL"
       "CAP_AUDIT_WRITE"

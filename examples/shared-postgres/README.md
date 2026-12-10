@@ -3,7 +3,7 @@
 linkding and FreshRSS keep their data in one PostgreSQL box. Each app
 reaches the database port and nothing else, and the database reaches
 neither app. Each app declares its database password once, as a credential
-of its own box, and the postgres box decrypts the same file.
+of its box, and the postgres box decrypts the same file.
 
 - `linkding.nix` and `freshrss.nix` declare the apps, their edge to
   `postgres:5432` and their passwords.

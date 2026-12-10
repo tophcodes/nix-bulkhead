@@ -1,5 +1,5 @@
 {
-  description = "Run each NixOS service in a box of its own: a NixOS container or a pod of images, fenced by declared edges";
+  description = "Run each NixOS service in its own box: a NixOS container or a pod of images, fenced by declared edges";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";

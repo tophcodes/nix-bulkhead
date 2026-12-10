@@ -16,7 +16,7 @@
 
 - [ ] 3.1 Add a repo-local module that defines `checks.<system>.fence` over every fixture and the stranger, running the helpers and `fence.py` once per fixture, and verify `nix build .#checks.x86_64-linux.fence -L` passes
 - [ ] 3.2 Add a `just fence` recipe that builds it
-- [ ] 3.3 Add a second importer to `checks.importer` with the checks on and no box of its own, and verify it pins an empty `checks.x86_64-linux`, so no `fence` check reaches an importing flake
+- [ ] 3.3 Add a second importer to `checks.importer` with the checks on and no boxes, and verify it pins an empty `checks.x86_64-linux`, so no `fence` check reaches an importing flake
 
 ## 4. The box check
 

@@ -166,7 +166,7 @@ in {
       };
     };
 
-    # Runs as a host user and group of its own, without a user namespace.
+    # Runs as its own host user and group, without a user namespace.
     # Its own container exits at once; the check runs the test container in
     # its place.
     box-check-hostids = {

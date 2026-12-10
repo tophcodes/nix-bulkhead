@@ -86,7 +86,7 @@ nobody checks.
 - **Podman Quadlet** turns container definitions into systemd units, which
   is what `virtualisation.oci-containers` does on NixOS. It sets no fence
   between containers.
-- **microvm.nix** runs each service in a VM with a kernel of its own. That
+- **microvm.nix** runs each service in a VM with its own kernel. That
   boundary holds against a kernel exploit. A box's boundary does not: every
   box shares its host's kernel, guarded by a user namespace, a capability set
   and a system call filter. A microvm costs memory for its own kernel and boots

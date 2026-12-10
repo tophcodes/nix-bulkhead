@@ -22,9 +22,9 @@ segment is no way around the host.
 
 - Destinations by domain. nftables matches addresses, and addresses behind a
   CDN change; an allow list by domain needs a forward proxy that filters by SNI
-  or `CONNECT`, a change of its own.
+  or `CONNECT`, a separate change.
 - DNS. The host's resolver keeps answering every name. A resolver that answers
-  per box from an allow list is a change of its own.
+  per box from an allow list is a separate change.
 - IPv6. A box's links carry IPv4 only, and the bridge drops IPv6 on segments.
 
 ## Decisions

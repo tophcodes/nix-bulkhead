@@ -13,8 +13,8 @@ PIDs, and every other box on the host degrades with it.
   It defaults to `md`.
 - A host defines what each size grants, in `bulkhead.sizes.<size>`: a memory
   bound and a process bound. bulkhead ships defaults for `sm`, `md`, `lg` and
-  `xl`; a host overrides a size or adds sizes of its own.
-- Every box runs in a slice of its own below its tier's slice. The host sets
+  `xl`; a host overrides a size or adds its own sizes.
+- Every box runs in its own slice below its tier's slice. The host sets
   the memory and process bound of the box's size on that slice, so a pod's
   containers share one bound the way a NixOS container's units do.
 - A box that names a size its host does not define fails the host's
@@ -34,7 +34,7 @@ None.
 ### Modified Capabilities
 
 - `service-boxes`: a box runs under the memory and process bound of its size,
-  in a slice of its own below its tier; the box check covers the bounds.
+  in its own slice below its tier; the box check covers the bounds.
 - `service-modules`: `bulkhead.sizes` joins the host options through which the
   runtime reads fleet facts.
 
@@ -43,8 +43,8 @@ None.
 - The service schema gains `size`; the host options gain `bulkhead.sizes`.
 - The unit of a NixOS container and the containers of a pod move from the tier
   slice into a box slice below it. Within a tier, a pod's containers then
-  receive one share of CPU and I/O together, where each container received a
-  share of its own before.
+  receive one share of CPU and I/O together, where each container received its
+  own share before.
 - The box check gains a cgroup read of `memory.max` and `pids.max`.
 - Importing fleets review the sizes of their memory-heavy services before
   they update.

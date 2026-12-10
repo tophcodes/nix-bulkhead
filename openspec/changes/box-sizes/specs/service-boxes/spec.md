@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A box runs under the bounds of its size
-Each box SHALL run in a slice of its own below its tier's slice, bounded by the memory limit and the process limit its host defines for the box's declared `size` in `bulkhead.sizes`. The bounds SHALL apply to the box as a whole: every unit of a NixOS container and every container of a pod count against the same bound. A service that declares no `size` SHALL get `md`.
+Each box SHALL run in its own slice below its tier's slice, bounded by the memory limit and the process limit its host defines for the box's declared `size` in `bulkhead.sizes`. The bounds SHALL apply to the box as a whole: every unit of a NixOS container and every container of a pod count against the same bound. A service that declares no `size` SHALL get `md`.
 
 #### Scenario: A box exceeds its memory bound
 - **WHEN** a box of size `md` on a host whose `md` grants 2 GiB allocates past 2 GiB
@@ -18,7 +18,7 @@ Each box SHALL run in a slice of its own below its tier's slice, bounded by the 
 - **THEN** every `md` box on that host runs under 4 GiB, and `md` boxes on other hosts keep their own host's bound
 
 ### Requirement: A box names a size its host defines
-A host's evaluation SHALL fail when it imports a box whose `size` its `bulkhead.sizes` does not define, naming the box, the size and the host. bulkhead SHALL define `sm`, `md`, `lg` and `xl` by default, and a host SHALL be able to override each and add sizes of its own.
+A host's evaluation SHALL fail when it imports a box whose `size` its `bulkhead.sizes` does not define, naming the box, the size and the host. bulkhead SHALL define `sm`, `md`, `lg` and `xl` by default, and a host SHALL be able to override each and add its own sizes.
 
 #### Scenario: A box names an unknown size
 - **WHEN** `notes` declares `size = "huge"` and the host `alpha`, whose `bulkhead.sizes` has no `huge`, imports it
@@ -31,7 +31,7 @@ A host's evaluation SHALL fail when it imports a box whose `size` its `bulkhead.
 ## MODIFIED Requirements
 
 ### Requirement: Boxes run in three priority tiers
-Each box SHALL run below the slice of its declared `tier`: `critical` (CPU and I/O weight 1000, killed last), `normal` (weight 100, the default) or `bulk` (weight 10, killed first). The tier SHALL apply to the whole box. A worker that needs another tier than its application SHALL run in a box of its own.
+Each box SHALL run below the slice of its declared `tier`: `critical` (CPU and I/O weight 1000, killed last), `normal` (weight 100, the default) or `bulk` (weight 10, killed first). The tier SHALL apply to the whole box. A worker that needs another tier than its application SHALL run in a separate box.
 
 #### Scenario: A transcoder competes with the proxy
 - **WHEN** a `bulk` box and a `critical` box both want all CPU

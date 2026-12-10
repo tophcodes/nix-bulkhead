@@ -55,7 +55,7 @@ A box's `data` SHALL be a host directory that the host creates owned by the box'
 - **THEN** the host creates `/var/lib/foo` owned by the box's root ID on the host
 
 ### Requirement: Only the proxy and declared edges reach a box
-A box SHALL answer on an address of its own. Its host SHALL admit connections to it from the proxy and from boxes and host services that declare an edge to it, and SHALL refuse all others, including native processes and other boxes.
+A box SHALL answer on its own address. Its host SHALL admit connections to it from the proxy and from boxes and host services that declare an edge to it, and SHALL refuse all others, including native processes and other boxes.
 
 #### Scenario: A box without an edge connects
 - **WHEN** a box that declares no edge to `foo` opens a connection to `foo`'s port
@@ -80,7 +80,7 @@ When the target of an edge runs on a runtime listed in `bulkhead.proxiedRuntimes
 - **THEN** the box connects to the target's domain on port 443 and the proxy carries the edge
 
 ### Requirement: An edge to another host goes through a cross-host entry point
-For an edge from a box to a service on another host, the target host's proxy SHALL keep one entry point on a port of its own that serves the target's domain and admits only the source host's declared tailnet address. The source host SHALL send that box's connections to the target host's port 443 to that entry point. Evaluation SHALL fail when either host declares no `bulkhead.addresses.tailnet` or the target has no domain. An edge declared `via = "lan"` SHALL instead go to the target's `lan` address, at the number there that leads to the edge's port, and the source host SHALL admit the box to that address and port only. Evaluation SHALL fail when such an edge stays on one host or the target forwards no `lan` port to the edge's port.
+For an edge from a box to a service on another host, the target host's proxy SHALL keep one entry point on a separate port that serves the target's domain and admits only the source host's declared tailnet address. The source host SHALL send that box's connections to the target host's port 443 to that entry point. Evaluation SHALL fail when either host declares no `bulkhead.addresses.tailnet` or the target has no domain. An edge declared `via = "lan"` SHALL instead go to the target's `lan` address, at the number there that leads to the edge's port, and the source host SHALL admit the box to that address and port only. Evaluation SHALL fail when such an edge stays on one host or the target forwards no `lan` port to the edge's port.
 
 #### Scenario: A box on one host reaches a service on another
 - **WHEN** a box on host `a` declares an edge to a service on host `b`
@@ -167,7 +167,7 @@ A device that cannot go through the proxy SHALL reach a box through a LAN addres
 - **WHEN** a pod declares `lowPorts` and a container in it binds port 25
 - **THEN** the bind succeeds, and processes on the host and in other boxes keep the kernel's default limit
 
-### Requirement: A box owns its files under IDs of its own
+### Requirement: A box owns its files under its own IDs
 Every ID a box uses SHALL map to a host ID that only that box holds, for its root file system and its data. A box SHALL keep its ID range for the life of its service.
 
 #### Scenario: A box makes a file setuid
@@ -214,7 +214,7 @@ Every unit a NixOS container lists in `confine` SHALL run under systemd confinem
 - **THEN** it sees no file of the box outside its own closure and mounts
 
 ### Requirement: Boxes run in three priority tiers
-Each box SHALL run in the slice of its declared `tier`: `critical` (CPU and I/O weight 1000, killed last), `normal` (weight 100, the default) or `bulk` (weight 10, killed first). The tier SHALL apply to the whole box. A worker that needs another tier than its application SHALL run in a box of its own.
+Each box SHALL run in the slice of its declared `tier`: `critical` (CPU and I/O weight 1000, killed last), `normal` (weight 100, the default) or `bulk` (weight 10, killed first). The tier SHALL apply to the whole box. A worker that needs another tier than its application SHALL run in a separate box.
 
 #### Scenario: A transcoder competes with the proxy
 - **WHEN** a `bulk` box and a `critical` box both want all CPU

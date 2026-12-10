@@ -18,7 +18,7 @@
     }: let
       addresses = lib.mapAttrsToList (_: b: b.address) boxes;
       ifnames = names: "{ ${lib.concatMapStringsSep ", " (n: ''"${n}"'') names} }";
-      # Rules at the indentation of a chain's body, each on a line of its own
+      # Rules at the indentation of a chain's body, each on its own line
       # after the line it follows. An empty list adds no line.
       rules = lib.concatMapStrings (r: "\n    ${r}");
       perBox = f: lib.concatLists (lib.mapAttrsToList (_: f) boxes);

@@ -15,8 +15,8 @@ in {
     # package set. It receives `edges` and `ports`. `edges.<service>.<port>`
     # is the "address:port" of a target in `reaches`: a box at its own
     # address, a proxied runtime at its domain on port 443. `ports` holds the
-    # service's own `ports`, each 1024 or above: a confined unit runs in a
-    # user namespace of its own, where CAP_NET_BIND_SERVICE does not reach
+    # service's own `ports`, each 1024 or above: a confined unit runs in its
+    # own user namespace, where CAP_NET_BIND_SERVICE does not reach
     # the box's network.
     #
     # `data` is a host directory bound into the box at the same path. The
@@ -201,7 +201,7 @@ in {
 
     # NixOS module for inside a NixOS box. `box.credentialFiles.<name>` writes
     # a file from the box's credentials, for a service that reads secrets from
-    # a file of its own format, such as an environment file. A oneshot unit
+    # a file in its own format, such as an environment file. A oneshot unit
     # `<name>` writes it before every unit in `for` starts. A custom `script`
     # reads the credentials from $CREDENTIALS_DIRECTORY/<id>.
     credentialFiles = {

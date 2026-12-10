@@ -75,13 +75,13 @@ declaration, and the `postgres` and `freshrss` boxes next to it.
 - **Placement.** The box's veth addresses (a /30 in `10.250.0.0/16`), its
   machine name and its UID base derive from the service name. Nobody writes a
   number, and the host asserts that no two boxes collide.
-- **The fence.** An nftables table of its own admits the proxy and every
+- **The fence.** A separate nftables table admits the proxy and every
   declared edge, drops packets with a forged source at the box's veth, and
   keeps a box away from private addresses past its host. A box reaches
   another host only through a cross-host entry point of that host's proxy,
   which serves one domain to one tailnet address.
 - **LAN segments.** A box that discovers peers by multicast joins a VLAN
-  bridge as a device of its own. A bridge-family table pins its MAC and IPv4
+  bridge as a separate device. A bridge-family table pins its MAC and IPv4
   address and limits it to its segment.
 - **Confinement.** The units named in `confine` run under systemd's
   `confinement`, so each one sees only its own closure.
@@ -147,9 +147,9 @@ table inet boxes {
 ```
 
 bulkhead runs the boxes and their fence. It configures no reverse proxy and
-no secret backend: it writes what those need into options of its own, and the
+no secret backend: it writes what those need into its own options, and the
 importing flake translates them for the tools it runs. An importing flake can
-also add fields to `flake.services` and runtimes of its own. The
+also add fields to `flake.services` and its own runtimes. The
 `service-modules` specification in [`openspec/specs`](openspec/specs) lists
 these options and which side sets each.
 

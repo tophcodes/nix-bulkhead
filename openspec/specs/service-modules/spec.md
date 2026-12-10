@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the declaration a service makes once, under `flake.services`, from which the box runtime derives its box, its routes and its fence, and how an importing flake extends that declaration with fields of its own.
+Defines the declaration a service makes once, under `flake.services`, from which the box runtime derives its box, its routes and its fence, and how an importing flake extends that declaration with its own fields.
 
 ## Requirements
 
@@ -32,7 +32,7 @@ A host SHALL run a boxed service by importing that service's NixOS module, and b
 
 ### Requirement: The importing flake extends the declaration
 
-The runtime SHALL declare only the fields it reads. An importing flake SHALL add fields of its own, such as DNS records, a login in front of a route or a scheduler's job file, by declaring `flake.services` again, and SHALL add runtimes by declaring `runtime` as an enum of its own. The runtime SHALL pass fields it does not know through to `flake.services` unchanged.
+The runtime SHALL declare only the fields it reads. An importing flake SHALL add its own fields, such as DNS records, a login in front of a route or a scheduler's job file, by declaring `flake.services` again, and SHALL add runtimes by declaring `runtime` as its own enum. The runtime SHALL pass fields it does not know through to `flake.services` unchanged.
 
 #### Scenario: A fleet adds an audience to every domain
 

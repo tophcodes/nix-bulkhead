@@ -6,7 +6,7 @@ See proposal.md for the motivation. Today a NixOS container's unit sets
 `Slice=box-<tier>.slice`, and each container of a pod gets
 `--cgroup-parent=box-<tier>.slice`. The tier slice holds every box of its tier
 on the host, so a bound on it would be shared by all of them. A pod has no
-cgroup of its own that holds its containers.
+separate cgroup that holds its containers.
 
 ## Goals / Non-Goals
 
@@ -59,7 +59,7 @@ escaping (`-` becomes `\x2d`) and the slice sits directly below
 `--cgroup-parent=` move to the box slice.
 
 Alternatives: `MemoryMax=` on `container@<machine>.service` covers a NixOS
-container and leaves pods, whose containers are units of their own, with one
+container and leaves pods, whose containers are separate units, with one
 bound per container. A podman pod (`podman pod create`) groups containers in
 one cgroup, but bulkhead runs its pods as separate `oci-containers` in a
 network namespace it creates, and switching to podman pods changes far more
