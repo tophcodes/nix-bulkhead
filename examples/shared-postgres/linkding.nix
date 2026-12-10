@@ -23,6 +23,18 @@
       file = ./secrets/linkding-db-password.age;
       generator.script = "alnum";
     };
+    # The login page answers, and the bookmark table belongs to linkding's
+    # database user, which it does only after linkding logged in over its
+    # edge and ran its migrations.
+    test.script = ''
+      box.wait_for_unit("linkding.service")
+      as_proxy(f"curl -fsS -o /dev/null http://{box.address}:{box.ports['http']}/login/")
+      owner = boxes["postgres"].succeed(
+          "runuser -u postgres -- psql -d linkding -tAc "
+          "\"select tableowner from pg_tables where tablename = 'bookmarks_bookmark'\""
+      ).strip()
+      assert owner == "linkding", owner
+    '';
 
     box = {
       config,

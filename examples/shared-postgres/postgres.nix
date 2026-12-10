@@ -18,6 +18,9 @@ in {
     # The client's `db-password` declaration, so both boxes decrypt the same
     # file.
     credentials = lib.genAttrs clients (name: config.flake.boxes.${name}.credentials.db-password);
+    test.script = ''
+      assert box.succeed("runuser -u postgres -- psql -tAc 'select 1'").strip() == "1"
+    '';
 
     box = {ports, ...}: {
       system.stateVersion = "26.05";

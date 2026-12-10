@@ -26,6 +26,17 @@
         generator.script = "alnum";
       };
     };
+    # The page answers, and the entry table of the default user `admin`
+    # belongs to freshrss's database user. FreshRSS names a user's tables
+    # `freshrss_<user>_<table>`.
+    test.script = ''
+      as_proxy(f"curl -fsS -o /dev/null http://{box.address}:{box.ports['http']}/")
+      owner = boxes["postgres"].succeed(
+          "runuser -u postgres -- psql -d freshrss -tAc "
+          "\"select tableowner from pg_tables where tablename = 'freshrss_admin_entry'\""
+      ).strip()
+      assert owner == "freshrss", owner
+    '';
 
     box = {
       config,
