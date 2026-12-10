@@ -76,16 +76,19 @@ in {
       }) (lib.attrNames segments);
 
     # The routes a box's LAN links need, as commands of `ip` (the prefix
-    # `ip` runs them in the box's network namespace): multicast over the
-    # first link, and on a routed segment the house network through its
-    # router. The other boxes' links (10.250.0.0/16) and the host's own LAN
+    # `ip` runs them in the box's network namespace): multicast over the link
+    # of the routed segment, or the first segment by name without one, and on
+    # a routed segment the house network through its router. A box sends its
+    # discovery queries over that one link; a host that reflects mDNS and SSDP
+    # between its segments carries them to the others. The other boxes' links
+    # (10.250.0.0/16) and the host's own LAN
     # address `hostLan`, where the host's resolver points the domains it
     # serves, stay on the box's own link to its host, ahead of the house
     # network: through the router they would arrive as a LAN client, which the
     # host drops.
     segmentRoutes = ip: linkOf: hostAddress: hostLan: segments:
       ''
-        ${ip} route replace 224.0.0.0/4 dev ${linkOf (lib.head segments)}
+        ${ip} route replace 224.0.0.0/4 dev ${linkOf (lib.findFirst (s: s.gateway != null) (lib.head segments) segments)}
       ''
       + lib.concatMapStrings (s: ''
         ${ip} route replace 10.250.0.0/16 via ${hostAddress}

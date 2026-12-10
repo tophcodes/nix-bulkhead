@@ -103,8 +103,8 @@ in {
             Slice = lib.mkForce common.slice;
             OOMScoreAdjust = lib'.oomScoreAdjust.${declared.tier};
           };
-          # The MAC the host's bridge admits from each LAN link, and the
-          # multicast route on the first one, set from the host once the box
+          # The MAC the host's bridge admits from each LAN link, and its
+          # routes (segmentRoutes), set from the host once the box
           # runs. nspawn creates the links inside the box's own network
           # namespace, where the box could change both; the bridge stops what
           # it sends with any other MAC.

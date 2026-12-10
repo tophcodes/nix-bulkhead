@@ -186,8 +186,8 @@ in {
             of the host's bridge on the segment. The box reaches the segment's
             subnet over that link, and with a `gateway` the house network
             (`bulkhead.houseNetwork`) through it. The box and its host do not
-            reach each other over a segment. The first segment by name carries
-            the box's multicast route.
+            reach each other over a segment. The segment with a `gateway`, or
+            else the first by name, carries the box's multicast route.
           '';
           type = types.attrsOf (types.submodule {
             options = {
