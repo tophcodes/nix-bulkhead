@@ -89,19 +89,9 @@ bulkhead runs the boxes and their fence. It configures neither a reverse
 proxy nor a secret backend: it writes what they need into options of its
 own, and the importing flake translates those for the tools it runs.
 
-| Option | Level | Set by | Carries |
-|---|---|---|---|
-| `bulkhead.proxiedRuntimes` | flake | importer | runtimes besides `box` and `nixos` that a box reaches through the proxy |
-| `bulkhead.houseNetwork` | flake | importer | the network a routed LAN segment leads to (default `10.0.0.0/8`) |
-| `bulkhead.boxHostModule` | flake | importer | a NixOS module per box, for backups and the like |
-| `bulkhead.checks.hostModules` | flake | importer | stubs the VM test host needs for the importer's own options |
-| `bulkhead.addresses.{tailnet,lan}` | host | importer | this host's addresses, for doors between hosts and LAN routes |
-| `bulkhead.proxy.user` | host | importer | the proxy's user, which the fence admits |
-| `bulkhead.nativeServices` | host | importer | native services whose edges to boxes the fence admits |
-| `bulkhead.secretPath` | host | importer | where the secret backend decrypts a secret |
-| `bulkhead.routes` | host | bulkhead | routers the proxy keeps for the boxes |
-| `bulkhead.gates` | host | bulkhead | box addresses the proxy admits to a service |
-| `bulkhead.secrets` | host | bulkhead | encrypted files the backend decrypts for the boxes |
+The requirement "Fleet facts reach the runtime through options" in the
+`service-modules` specification names every option between the two, and
+which side sets it. Each option's own description says what it carries.
 
 The schema of `flake.services` is open: the importing flake declares the
 option again to add fields such as DNS records or a login in front of a
@@ -142,24 +132,13 @@ services.traefik.dynamicConfigOptions.http.routers.notes-api.rule =
 ## Checks
 
 Every box gets a NixOS VM test, `checks.<system>.box-<service>`. It boots the
-box next to the boxes it reaches and a stranger box without edges, then
-verifies on the running system:
+box next to the boxes it reaches and a stranger box without edges, and fails
+when the running box breaks one of the isolation requirements in the
+`service-boxes` specification. A flake that sets `bulkhead.checks.enable =
+false` gets neither the checks nor the stranger box.
 
-- the box's root maps to an unprivileged host ID, and every file it owns
-  lies in its range;
-- its capability bounding set stays inside the allowed set;
-- every refused system call answers `EPERM`;
-- each confined unit runs in its own mount namespace and scores at most 2.0
-  in `systemd-analyze security`;
-- the proxy and the declared edges connect, while host root and the stranger
-  do not;
-- a forged source address and a forged MAC are dropped;
-- with `bulkhead.checks.proxy`, an edge through the proxy reaches its target
-  at its domain through the Traefik adapter, and the stranger gets a 403.
-
-This repository checks two fixtures, a NixOS box and a pod, each with data,
-an edge and a LAN segment (`just box box-check-b`), and evaluates a host that
-runs all of them (`just test`).
+This repository checks its fixtures (`just box box-check-b`) and evaluates a
+host that runs all of them (`just test`).
 
 ## Specification
 
