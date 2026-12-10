@@ -193,6 +193,26 @@ in {
     in
       s != [] && t != [] && s != t;
 
+    # How an edge from `source` travels, which `flake.serviceEdges` records as
+    # its `kind`:
+    #
+    # - `lan`: to the target's `lan` address on another host.
+    # - `door`: to another host, through a door of the target's proxy.
+    # - `runtime`: through the proxy on this host, to a service outside a box.
+    # - `proxy`: through the proxy on this host, to a box on this host.
+    # - `direct`: to the address of a box on this host.
+    edgeKind = source: edge:
+      if edge.via == "lan"
+      then "lan"
+      else if final.edgeCrossesHosts source edge.service
+      then "door"
+      else if config.flake.services.${edge.service}.runtime != "box"
+      then "runtime"
+      else edge.via;
+
+    # The edges `source` declares, as `flake.serviceEdges` resolves them.
+    edgesOf = source: config.flake.serviceEdges.${source} or [];
+
     # Every name a service of `services` answers at, its domain's and each
     # route's, with the service and the `bulkhead.addresses` of each host in
     # its `hosts`. Fails on a name two services claim, and on a host that is
@@ -233,7 +253,7 @@ in {
         lib.concatMap (edge: let
           target = config.flake.services.${edge.service};
         in
-          lib.optional (svc.runtime == "box" && edge.via != "lan" && target.hosts == [host] && final.edgeCrossesHosts source edge.service) {
+          lib.optional (svc.runtime == "box" && edge.kind == "door" && target.hosts == [host]) {
             name = "edge-${source}-${edge.service}";
             inherit source;
             target = edge.service;
@@ -248,7 +268,7 @@ in {
               then throw "host '${lib.head svc.hosts}' declares no bulkhead.addresses.tailnet, which the door for ${source} -> ${edge.service} admits"
               else address;
           })
-        svc.reaches)
+        (final.edgesOf source))
       config.flake.services);
 
     # The edges from the native services among `names` to boxes, one entry
@@ -259,16 +279,14 @@ in {
       lib.concatMap (source: let
         svc = config.flake.services.${source};
       in
-        lib.concatMap (edge: let
-          target = config.flake.services.${edge.service};
-        in
-          lib.optional (svc.runtime == "nixos" && target.runtime == "box") {
+        lib.concatMap (edge:
+          lib.optional (svc.runtime == "nixos" && config.flake.services.${edge.service}.runtime == "box") {
             inherit source;
             target = edge.service;
             address = (final.placementOf edge.service).localAddress;
-            port = target.ports.${edge.port};
+            port = edge.number;
           })
-        svc.reaches)
+        (final.edgesOf source))
       names;
 
     # Gives a box's data directory to the box before the box starts:
@@ -1050,9 +1068,9 @@ in {
       secret = id: "box-${name}-${id}";
       # The slice of the box's tier (`tier`).
       slice = "box-${declared.tier}.slice";
-      # An edge to another host that goes through a door.
-      remote = edge: edge.via != "lan" && final.edgeCrossesHosts name edge.service;
-      lanEdges = lib.filter (edge: edge.via == "lan") declared.reaches;
+      # The edges this box declares, each with its `kind` (edgeKind).
+      ofKind = kinds: lib.filter (edge: lib.elem edge.kind kinds) (final.edgesOf name);
+      lanEdges = ofKind ["lan"];
       # The target's `lan` address and the number there that leads to the
       # edge's port.
       lanEndpoint = edge: let
@@ -1065,20 +1083,13 @@ in {
           inherit (lan) address;
           port = lib.toInt (lib.head numbers);
         };
-      # An edge through the proxy to a box on this host.
-      local = edge: edge.via == "proxy" && services.${edge.service}.runtime == "box" && !(remote edge);
-      localEdges = lib.filter local declared.reaches;
-      # The edges the proxy on this host carries: to a service of a proxied
-      # runtime (`bulkhead.proxiedRuntimes`), or through the proxy to a box
-      # here.
-      proxyEdges = lib.filter (edge: edge.via != "lan" && (services.${edge.service}.runtime != "box" || local edge) && !(remote edge)) declared.reaches;
+      localEdges = ofKind ["proxy"];
+      # The edges the proxy on this host carries.
+      proxyEdges = ofKind ["proxy" "runtime"];
       # The boxes on this host that reach this one through the proxy.
-      proxiedBy = lib.filterAttrs (source: svc:
-        svc.runtime
-        == "box"
-        && lib.any (e: e.service == name && e.via == "proxy") svc.reaches
-        && !(final.edgeCrossesHosts source name))
-      services;
+      proxiedBy = lib.filterAttrs (source: edges:
+        services.${source}.runtime == "box" && lib.any (e: e.service == name && e.kind == "proxy") edges)
+      config.flake.serviceEdges;
     in {
       inherit placement declared segments secret slice;
 
@@ -1087,25 +1098,22 @@ in {
       pinned = lib.unique (map (edge: services.${edge.service}.domain.name) localEdges);
 
       edges = lib.mapAttrs (target: svc:
-        lib.mapAttrs (port: number: let
-          edge = lib.findFirst (e: e.service == target && e.port == port) null declared.reaches;
+        lib.mapAttrs (port: _: let
+          edge = lib.findFirst (e: e.service == target && e.port == port) null (final.edgesOf name);
         in
           if edge == null
           then throw "box '${name}' reads the address of ${target}:${port} but declares no edge to it; add it to `reaches`"
-          else if edge.via == "lan"
+          else if edge.kind == "lan"
           then let e = lanEndpoint edge; in "${e.address}:${toString e.port}"
-          # Through the proxy on this host, at the target's domain.
-          else if local edge
-          then "${svc.domain.name}:443"
-          # On another host the edge goes to the target's domain, which this
-          # host leads to the door of the target's proxy.
-          else if (lib.elem svc.runtime cfg.proxiedRuntimes || final.edgeCrossesHosts name target) && svc.domain != null
-          then "${svc.domain.name}:443"
-          else if final.edgeCrossesHosts name target
-          then throw "box '${name}' reaches '${target}' on another host, which needs a domain for the door"
-          else if svc.runtime != "box"
+          else if edge.kind == "direct"
+          then "${(final.placementOf target).localAddress}:${toString edge.number}"
+          else if edge.kind == "runtime" && !(lib.elem svc.runtime cfg.proxiedRuntimes)
           then throw "box '${name}' reaches '${target}', which runs on ${svc.runtime} and has no box address"
-          else "${(final.placementOf target).localAddress}:${toString number}")
+          else if svc.domain == null
+          then throw "box '${name}' reaches '${target}' through a proxy, which needs a domain for it"
+          # Through the proxy on this host, at the target's domain. On another
+          # host this host leads the domain to the door of the target's proxy.
+          else "${svc.domain.name}:443")
         svc.ports)
       services;
 
@@ -1167,12 +1175,10 @@ in {
             })
             credentials);
           testCredentials = lib.mapAttrs' (id: c: lib.nameValuePair (secret id) c.test) (lib.filterAttrs (_: c: c.test != null) credentials);
-          reaches = lib.concatMap (edge:
-            lib.optional (services.${edge.service}.runtime == "box" && edge.via == "direct" && !(remote edge)) {
-              address = (final.placementOf edge.service).localAddress;
-              port = services.${edge.service}.ports.${edge.port};
-            })
-          declared.reaches;
+          reaches = map (edge: {
+            address = (final.placementOf edge.service).localAddress;
+            port = edge.number;
+          }) (ofKind ["direct"]);
           doors = map (edge: let
             host = lib.head services.${edge.service}.hosts;
             address = final.tailnetOf host;
@@ -1182,7 +1188,7 @@ in {
               then throw "box '${name}' reaches '${edge.service}' on '${host}', which declares no bulkhead.addresses.tailnet for the door"
               else address;
             port = final.doorPort name edge.service;
-          }) (lib.filter remote declared.reaches);
+          }) (ofKind ["door"]);
           lanEdges = map lanEndpoint lanEdges;
           inherit segments;
           lan = lib.optionals (declared.lan != null) (lib.mapAttrsToList (port: target: {

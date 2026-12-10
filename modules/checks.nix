@@ -10,7 +10,7 @@
   lib,
   ...
 }: let
-  inherit (config.bulkhead.lib) placementOf refusedSystemCalls keptCapabilities podCapabilities;
+  inherit (config.bulkhead.lib) placementOf edgesOf refusedSystemCalls keptCapabilities podCapabilities;
   inherit (config.flake) services;
   hostModulesOf = config.flake.modules.nixos;
   cfg = config.bulkhead.checks;
@@ -98,14 +98,12 @@ in {
 
     testFor = name: let
       # An edge through the proxy reaches the target at its domain, which the
-      # check host does not serve, so only direct edges bring their target.
-      # An edge through the proxy reaches the target at its domain, which the
       # test host serves only with `proxy` set.
-      targets = map (e: e.service) (lib.filter (e: services.${e.service}.runtime == "box" && (e.via == "direct" || (cfg.proxy && e.via == "proxy"))) services.${name}.reaches);
       proxyEdges = lib.optionals cfg.proxy (map (e: {
         inherit (e) service;
         domain = services.${e.service}.domain.name;
-      }) (lib.filter (e: e.via == "proxy" && services.${e.service}.runtime == "box") services.${name}.reaches));
+      }) (lib.filter (e: e.kind == "proxy") (edgesOf name)));
+      targets = map (e: e.service) (lib.filter (e: e.kind == "direct") (edgesOf name) ++ proxyEdges);
       present = lib.unique ([name stranger] ++ targets);
       ports = lib.genAttrs present (n: lib.attrValues services.${n}.ports);
       hostAddresses = lib.genAttrs present (n: (placementOf n).hostAddress);

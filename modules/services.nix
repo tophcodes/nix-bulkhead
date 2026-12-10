@@ -218,8 +218,10 @@ in {
     default = {};
     description = ''
       Every declared edge per calling service, resolved to the target's port
-      number. Evaluating it is the check that each edge names a declared
-      service and a port that service serves.
+      `number` and to the `kind` of path it takes (`bulkhead.lib.edgeKind`).
+      Every part of the runtime that acts on an edge reads it from here.
+      Evaluating it is the check that each edge names a declared service and
+      a port that service serves.
     '';
     type = types.attrsOf (types.listOf (types.attrsOf types.anything));
   };
@@ -255,7 +257,11 @@ in {
           }
         '');
     in
-      edge // {inherit number;})
+      edge
+      // {
+        inherit number;
+        kind = builtins.seq target (config.bulkhead.lib.edgeKind name edge);
+      })
     svc.reaches)
   (lib.filterAttrs (_: svc: svc.reaches != []) config.flake.services);
 }

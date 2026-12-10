@@ -3,6 +3,7 @@
 # change that stops a box from evaluating, or trips one of the host's
 # assertions, fails here.
 {
+  config,
   inputs,
   lib,
   self,
@@ -79,6 +80,14 @@ in {
       entryPoints = ["websecure"];
       tls.certResolver = "letsencrypt";
     };
+    assert expect "an edge to a native service" (config.bulkhead.lib.edgeKind "box-check-b" {
+      via = "direct";
+      service = "domain-check";
+    }) "runtime";
+    assert expect "an edge over the LAN" (config.bulkhead.lib.edgeKind "box-check-b" {
+      via = "lan";
+      service = "box-check-a";
+    }) "lan";
     assert expect "the gate of box-check-a" host.bulkhead.gates.box-check-a [pod.address];
       pkgs.writeText "examples" ''
         ${builtins.unsafeDiscardStringContext self.nixosConfigurations.example.config.system.build.toplevel.drvPath}
