@@ -1,19 +1,7 @@
-# The box runtime as functions, under `config.bulkhead.lib`. modules/boxes.nix
-# calls mkBoxedService and mkBoxedPod for every entry of `flake.boxes` and
-# `flake.pods`; the rest is exposed for the importing flake and the checks.
-{
-  config,
-  lib,
-  ...
-}: let
-  cfg = config.bulkhead;
-  lib' = cfg.lib;
+# What a host that runs boxes sets up once, under `config.bulkhead.lib`.
+{config, ...}: let
+  lib' = config.bulkhead.lib;
 in {
-  options.bulkhead.lib = lib.mkOption {
-    type = lib.types.lazyAttrsOf lib.types.raw;
-    description = "The box runtime's functions, for the importing flake and the checks.";
-  };
-
   config.bulkhead.lib = {
     # What a host that runs boxes needs once, however many boxes it runs. Every
     # box module imports it; the `key` makes the module system keep one copy.
