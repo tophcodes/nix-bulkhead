@@ -34,7 +34,7 @@ in {
     # `nixos`, when given, is a module for the host itself, for what the box
     # needs outside it, such as a second route.
     #
-    # `apps` names the units in the box that run the service's code. The
+    # `confine` names the units in the box that run the service's code. The
     # wrapper runs each under systemd's confinement, so it sees only the store
     # paths of its own closure, the CA certificates and the box's resolver
     # configuration.
@@ -62,14 +62,14 @@ in {
       box,
       data ? null,
       credentials ? {},
-      apps ? [],
+      confine ? [],
       user ? null,
       nixos ? null,
       test ? null,
       ...
     } @ args: let
       common = lib'.common {
-        inherit name data apps;
+        inherit name data confine;
         kind = "nixos";
         credentials = lib'.credentialsOf credentials;
       };
@@ -168,7 +168,7 @@ in {
                   # configuration and the hosts file sit outside of it, so each
                   # unit gets them, with the variables the common TLS stacks
                   # read the certificates from.
-                  systemd.services = lib.genAttrs apps (_: {
+                  systemd.services = lib.genAttrs confine (_: {
                     confinement.enable = true;
                     confinement.packages = [pkgs.cacert];
                     environment = lib.genAttrs ["SSL_CERT_FILE" "NODE_EXTRA_CA_CERTS" "REQUESTS_CA_BUNDLE"] (_: lib.mkDefault caBundle);
@@ -193,9 +193,9 @@ in {
                   assertions =
                     map (unit: {
                       assertion = config.systemd.services.${unit}.serviceConfig ? ExecStart || config.systemd.services.${unit}.script != "";
-                      message = "box '${name}' lists '${unit}' in `apps`, but the box runs no such unit";
+                      message = "box '${name}' lists '${unit}' in `confine`, but the box runs no such unit";
                     })
-                    apps;
+                    confine;
                 })
               ];
             _module.args = {

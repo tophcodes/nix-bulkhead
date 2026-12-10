@@ -15,7 +15,7 @@ in {
       name,
       kind,
       data,
-      apps ? [],
+      confine ? [],
       hostIds ? null,
       credentials,
     }: let
@@ -121,7 +121,7 @@ in {
         };
 
         bulkhead.boxes.${name} = {
-          inherit kind data apps hostIds;
+          inherit kind data confine hostIds;
           credentials = lib.optionalAttrs (kind == "pod") (lib.mapAttrs (id: c: {
               inherit (config.bulkhead.secrets.${secret id}) path;
               owner = lib'.podOwner placement hostIds c;

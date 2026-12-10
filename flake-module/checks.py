@@ -168,7 +168,7 @@ for id, credential in me["credentials"].items():
         owner, mode = host.succeed(f"stat -L -c '%u %a' {credential['path']}").split()
         assert (int(owner), mode) == (credential["owner"], "400"), (owner, mode)
 
-for unit in me["apps"]:
+for unit in me["confine"]:
     with subtest(f"{unit} runs sandboxed and confined"):
         m = machine_of(box)
         def unit_log():

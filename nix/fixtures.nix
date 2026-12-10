@@ -21,7 +21,7 @@
   }: {
     inherit data reaches segments;
     ports.http = 8080;
-    apps = ["nginx"];
+    confine = ["nginx"];
     box = {ports, ...}: {
       system.stateVersion = "26.05";
       services.nginx = {

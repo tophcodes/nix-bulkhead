@@ -207,7 +207,7 @@ A box's system call filter SHALL refuse every call podman's default profile refu
 - **THEN** the call fails with EPERM
 
 ### Requirement: Application units see only their closure
-Every unit a NixOS container lists in `apps` SHALL run under systemd confinement, with a root directory that holds the store paths of its closure, the CA certificates and the box's resolver configuration.
+Every unit a NixOS container lists in `confine` SHALL run under systemd confinement, with a root directory that holds the store paths of its closure, the CA certificates and the box's resolver configuration.
 
 #### Scenario: A confined application reads the box's files
 - **WHEN** a confined application unit lists `/var/lib`

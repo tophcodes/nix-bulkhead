@@ -25,7 +25,7 @@ flake.boxes.notes = {
   # notes opens connections to the search service's `http` port.
   reaches = [{service = "search"; port = "http";}];
   data = "/var/lib/notes";
-  apps = ["nginx"];
+  confine = ["nginx"];
 
   box = {ports, edges, ...}: {
     system.stateVersion = "26.05";
@@ -60,7 +60,7 @@ importing `flake.modules.nixos.notes`.
 - **LAN segments.** A box that discovers peers by multicast joins a VLAN
   bridge as a device of its own. A bridge-family table pins its MAC and IPv4
   address and limits it to its segment.
-- **Confinement.** The units named in `apps` run under systemd's
+- **Confinement.** The units named in `confine` run under systemd's
   `confinement`, so each one sees only its own closure.
 - **Priority tiers.** `critical`, `normal` and `bulk` map to slices with CPU
   and I/O weights of 1000, 100 and 10 and to OOM score adjustments.

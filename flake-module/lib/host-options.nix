@@ -169,7 +169,7 @@
               default = true;
             };
             data = lib.mkOption {type = lib.types.nullOr lib.types.str;};
-            apps = lib.mkOption {
+            confine = lib.mkOption {
               type = lib.types.listOf lib.types.str;
               default = [];
             };
