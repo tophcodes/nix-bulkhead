@@ -102,6 +102,13 @@ in {
               assertion = lanEdges == [] || lib.all (s: s.gateway == null) segments;
               message = "box '${name}' reaches a service over the LAN and routes the house network through a segment, which takes that edge past its host";
             }
+            {
+              # The house network's route would send the replies to a
+              # forwarded connection out of the segment, under the box's own
+              # address, which the segment's bridge drops.
+              assertion = declared.lan == null || lib.all (s: s.gateway == null) segments;
+              message = "box '${name}' takes connections at a `lan` address and routes the house network through a segment, which sends the replies past its host";
+            }
           ];
 
         # The unit that brings the box up starts after its firewall, and after

@@ -113,6 +113,24 @@ in {
       };
   };
 
+  # A `lan` address next to a routed segment, which the example host's
+  # evaluation refuses.
+  flake.boxes.box-check-lan-routed =
+    fixture {
+      name = "box-check-lan-routed";
+      segments.lanseg = {
+        address = "10.77.0.12/24";
+        gateway = "10.77.0.2";
+      };
+    }
+    // {
+      lan = {
+        interfaces = ["lanseg"];
+        address = "10.77.0.101";
+        ports."8080" = "http";
+      };
+    };
+
   flake.pods = {
     # busybox httpd on port 80 as a user other than root, which binds there
     # with `lowPorts` only.

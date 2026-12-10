@@ -69,6 +69,9 @@ in {
     podOwner = toString ((config.bulkhead.lib.placementOf "box-check-pod").uidBase + 1000);
     http = host.services.traefik.dynamicConfigOptions.http;
     failed = config: map (a: a.message) (lib.filter (a: !a.assertion) config.assertions);
+    lanRouted = self.nixosConfigurations.example.extendModules {
+      modules = [self.modules.nixos.box-check-lan-routed];
+    };
     elsewhere = self.nixosConfigurations.example.extendModules {
       modules = [{networking.hostName = lib.mkForce "elsewhere";}];
     };
@@ -89,6 +92,10 @@ in {
     assert expect "a box on a host its `hosts` does not list" (failed elsewhere.config) [
       "box 'box-check-a' runs on 'elsewhere', which its `hosts` does not list"
     ];
+    assert expect "a `lan` address next to a routed segment" (lib.elem
+      "box 'box-check-lan-routed' takes connections at a `lan` address and routes the house network through a segment, which sends the replies past its host"
+      (failed lanRouted.config))
+    true;
     assert expect "an edge to a native service" (config.bulkhead.lib.edgeKind "box-check-b" {
       via = "direct";
       service = "domain-check";
