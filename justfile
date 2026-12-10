@@ -14,6 +14,18 @@ test:
 box name:
     nix build .#checks.x86_64-linux.box-{{ name }} -L
 
+# rewrite the README's example output from the example host
+example-output:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fragment=$(nix build --no-link --print-out-paths .#checks.x86_64-linux.example-output.fragment)
+    updated=$(awk -v fragment="$fragment" '
+      /<!-- example-output:end -->/ { skip = 0 }
+      !skip { print }
+      /<!-- example-output:begin -->/ { while ((getline line < fragment) > 0) print line; skip = 1 }
+    ' README.md)
+    printf '%s\n' "$updated" > README.md
+
 # format all files
 fmt:
     nix fmt
