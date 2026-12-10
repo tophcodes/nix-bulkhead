@@ -232,6 +232,13 @@ with subtest("a box reaches no private address past its host"):
     assert not connects(run_in(box), f"{target}.1", 9999), f"{box} -> {target}.1"
     assert dropped("private") > before, "the attempt left the host"
 
+with subtest("the host's own IPv6 traffic passes the box table"):
+    # The table's address set holds IPv4 addresses only, so IPv6 the
+    # host sends to anything but a box must go out untouched.
+    host.succeed(f"systemd-run --unit=loopback-probe {nc} -lk ::1 9998")
+    host.wait_until_succeeds("ss -Hltn 'sport = 9998' | grep -q '\\[::1\\]'")
+    assert connects("", "::1", 9998), "host -> [::1]:9998"
+
 with subtest("only the proxy and declared edges reach the boxes"):
     for name, numbers in ports.items():
         address = boxes[name]["address"]

@@ -95,8 +95,10 @@
 
             # From a process on this host: the proxy, and a native service along
             # its declared edges, told apart by the user its unit runs as.
+            # Boxes have IPv4 addresses only; IPv6 reaches no box link.
             chain output {
               type filter hook output priority filter; policy accept;
+              meta nfproto ipv6 oifname != "ve-*" accept
               ip daddr != @addresses accept
               ct state established,related accept${rules fromHost}
               drop
@@ -119,7 +121,9 @@
               # first: a cross-host entry point on another host, which admits
               # one domain from this host's tailnet address, and an edge over
               # the LAN to one port at another host's `lan` address. Boxes on
-              # this host are in `addresses` and keep their edges below.${rules pastHost}
+              # this host are in `addresses` and keep their edges below. IPv6
+              # passes between links other than the boxes' own.
+              meta nfproto ipv6 iifname != "ve-*" oifname != "ve-*" accept${rules pastHost}
               iifname "ve-*" ct state new ip daddr != @addresses ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } counter name private drop
               ip daddr != @addresses accept
               ct state established,related accept${rules intoBoxes}
