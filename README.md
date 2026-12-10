@@ -1,14 +1,14 @@
 # nix-bulkhead
 
-An opinionated container setup for NixOS hosts.
-bulkhead runs every service isolated from the host and from every other
-service, and checks that the isolation holds.
+Isolated containers for services on NixOS hosts. bulkhead runs every
+service apart from the host and from every other service, and checks that
+the isolation holds.
 
 Each service declares its box: a NixOS container or a set of podman
-containers. Either way the service gets an address of its own, a fixed range of 65536 user IDs,
-podman's default capability set (a NixOS container adds the three that
-systemd and its own network need), podman's system call filter, and its own
-data directory. The host admits connections to a box from its reverse proxy
+containers. Either way the service gets an address of its own, a fixed range
+of 65536 user IDs and its own data directory. It runs with podman's default
+capability set and system call filter; a NixOS container adds the three
+capabilities that systemd and its own network need. The host admits connections to a box from its reverse proxy
 and from services that declare an edge to it, and drops the rest.
 
 bulkhead comes from a private fleet of four NixOS hosts, where it runs 37
@@ -88,18 +88,15 @@ importing `flake.modules.nixos.notes`.
 }
 ```
 
-bulkhead runs the boxes and their fence. It configures neither a reverse
-proxy nor a secret backend: it writes what they need into options of its
-own, and the importing flake translates those for the tools it runs.
+bulkhead runs the boxes and their fence. It configures no reverse proxy and
+no secret backend. It writes what those need into options of its own, and
+the importing flake translates them for the tools it runs.
 
-The requirement "Fleet facts reach the runtime through options" in the
-`service-modules` specification names every option between the two, and
-which side sets it. Each option's own description says what it carries.
+The `service-modules` specification lists these options and which side sets
+each.
 
-The schema of `flake.services` is open: the importing flake declares the
-option again to add fields such as DNS records or a login in front of a
-route, and extends `runtime` with runtimes of its own. The module system
-merges both declarations.
+An importing flake adds its own fields to `flake.services` and its own
+runtimes to `runtime`; the `service-modules` specification shows how.
 
 ## Adapters
 
@@ -116,9 +113,9 @@ owner and mode. The host imports agenix and agenix-rekey next to it.
 - a router and a service per entry of `bulkhead.routes`, under the route's
   name, on `bulkhead.traefik.entryPoints` (default `websecure`) with the
   `tls` block `bulkhead.traefik.tls`;
-- the allow list `bulkhead.traefik.allowList` returns for a route, widened by
-  the route's gates: a list without the boxes' range admits exactly the boxes
-  that declare an edge;
+- per route, the allow list `bulkhead.traefik.allowList` returns, plus the
+  addresses of the boxes that reach the route's service through the proxy. A
+  list that leaves out the boxes' range admits only those boxes;
 - a cross-host entry point per edge from a box on another host: an entry
   point, a router and an allow list for that host's tailnet address;
 - further middlewares from `bulkhead.traefik.middlewaresFor`, the hook for a

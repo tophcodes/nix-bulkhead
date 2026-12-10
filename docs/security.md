@@ -46,10 +46,10 @@ group consists of trade-offs bulkhead makes on purpose, each one visible in
 a declaration or in this page. The third group holds gaps a box could close
 and does not yet.
 
-Measured against services that run directly on the host, a box takes away
-the usual path of an attack: a compromised web application that reads the
-shared database through localhost, scans the LAN, and opens the files of
-services under neighbouring user IDs.
+Compared with services that run directly on the host, a box blocks the usual
+attack path. On a shared host, a compromised web application reads the shared
+database through localhost, scans the LAN, and opens the files of services
+under neighbouring user IDs.
 
 ### Open under every container runtime
 
@@ -94,7 +94,7 @@ except for units in `confine`.
 - **`hostIds`.** A pod with `hostIds` runs without a user namespace, as the
   declared host UID and GID. Its root holds that ID on the host, and every file
   that ID owns is open to it. Evaluation fails for a pod whose `hostIds`
-  gives no `reason`; whether the reason holds is up to the reviewer.
+  gives no `reason`, and a reviewer judges whether the reason holds.
 - **`lowPorts`.** A pod with `lowPorts` binds ports below 1024 in its own
   network namespace; no other box gains that.
 
