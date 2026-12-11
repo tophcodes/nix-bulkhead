@@ -123,7 +123,9 @@ in {
           wants = ["network-pre.target"];
           wantedBy = ["multi-user.target"];
           # Reloaded in place, so the boxes stay fenced while the rules change.
-          reloadTriggers = [rules];
+          # The commands name the rules' store path, so new rules change the
+          # unit file; a stop or restart there would take every box with it.
+          reloadIfChanged = true;
           serviceConfig =
             {
               Type = "oneshot";

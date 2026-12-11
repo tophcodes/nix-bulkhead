@@ -14,7 +14,8 @@
   shown = ["postgres" "linkding" "freshrss"];
   # Fails the evaluation when a shown service does not run on the host.
   boxes = lib.mapAttrs (name: _: lib'.fenceOf name) (lib.getAttrs shown host.bulkhead.boxes);
-  rules = lib.head host.systemd.services.box-firewall.reloadTriggers;
+  # The file `nft -f` loads, the last word of the fence unit's ExecStart.
+  rules = lib.last (lib.splitString " " host.systemd.services.box-firewall.serviceConfig.ExecStart);
 
   reachesOf = name:
     lib.concatMapStringsSep ", " (e:
