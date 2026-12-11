@@ -1,28 +1,29 @@
 # nix-bulkhead
 
-Isolated containers for services on NixOS hosts. bulkhead separates every
-service from the host and from every other service, and checks that
-the isolation holds.
+bulkhead runs each service on a NixOS host in its own container, called a box,
+and keeps every box away from the host and from every other box. A VM test per
+box checks that this holds.
 
-Each service declares its box, a NixOS container or a set of podman
-containers, and the host derives everything else from that declaration.
+A box is a NixOS container or a group of podman containers. You write what the
+service needs: its ports, the services it talks to, its secrets. bulkhead works
+out the rest: addresses, user IDs, firewall rules.
 
-bulkhead comes from a private fleet of four NixOS hosts, where it runs 37
-services.
+bulkhead runs 37 services on a private fleet of four NixOS hosts.
 
-[docs/comparison.md](docs/comparison.md) sets bulkhead against
-docker-compose, Kubernetes, Nomad and the upstream NixOS container modules.
-[docs/security.md](docs/security.md) lists what a box guards against.
+- [docs/comparison.md](docs/comparison.md): how bulkhead compares to
+  docker-compose, Kubernetes, Nomad and the NixOS container modules.
+- [docs/security.md](docs/security.md): what a box protects against, and what
+  it does not.
 
-## What a service declares
+## A service
 
-An excerpt of linkding's declaration:
+This is most of linkding's declaration:
 
 ```nix
 flake.boxes.linkding = {
   domain.name = "links.example.org";
   ports.http = 9090;
-  # linkding opens connections to the postgres service's `postgres` port.
+  # linkding talks to the `postgres` port of the postgres service.
   reaches = [
     {
       service = "postgres";
@@ -61,53 +62,42 @@ flake.boxes.linkding = {
 };
 ```
 
-`box` is a plain NixOS module, evaluated as the container's own NixOS system,
-apart from the host, with the package set `bulkhead.boxSystem` sets for the
-fleet. The full declaration also sets `box.credentialFiles`, which
-writes the password into an environment file for linkding. Past that option,
-the declaration adds no vocabulary on top of NixOS or podman, so upstream
-examples apply without translation. A host runs the service by importing
-`flake.modules.nixos.linkding`.
-[examples/shared-postgres](examples/shared-postgres/) holds the full
-declaration, and the `postgres` and `freshrss` boxes next to it.
+`box` is an ordinary NixOS module. It becomes the container's own NixOS system,
+so NixOS options and upstream examples work unchanged. A host runs the service
+by importing `flake.modules.nixos.linkding`.
+[examples/shared-postgres](examples/shared-postgres/) has the full file, plus
+the `postgres` and `freshrss` boxes.
 
-## What the host derives from it
+## What bulkhead sets up
 
-- **Placement.** The box's veth addresses (a /30 in `10.250.0.0/16`), its
-  machine name and its UID base derive from the service name. Nobody writes a
-  number, and the host asserts that no two boxes collide.
-- **The fence.** A separate nftables table admits the proxy and every
-  declared edge, drops packets with a forged source at the box's veth, and
-  keeps a box away from private addresses past its host. A box reaches public
-  addresses only when its service declares `internet = true`; the host drops
-  and counts every other attempt. A box reaches
-  another host only through a cross-host entry point of that host's proxy,
-  which serves one domain to one tailnet address.
-- **LAN segments.** A box that discovers peers by multicast joins a VLAN
-  bridge as a separate device. A bridge-family table pins its MAC and IPv4
-  address and limits it to its segment.
-- **Confinement.** The units named in `confine` run under systemd's
-  `confinement`, so each one sees only its own closure. Each also starts
-  from bulkhead's hardening baseline of sandbox directives. A directive the
-  service's NixOS module or the box sets replaces the baseline's value for
-  that directive alone.
-- **Priority tiers and sizes.** `critical`, `normal` and `bulk` map to slices
-  with CPU and I/O weights of 1000, 100 and 10 and to OOM score adjustments.
-  Each box runs in its own slice below its tier's slice, bounded by the memory
-  and process limit its host's `bulkhead.sizes` grants the service's `size`:
-  `sm`, `md` (the default), `lg` or `xl`, or a size the host adds.
-- **Credentials.** Encrypted files are decrypted on the host and handed in
-  read-only, as systemd credentials for a NixOS box and as files under
-  `/run/secrets` for a pod.
+- **Addresses and IDs.** Each box gets its own addresses in `10.250.0.0/16`
+  and its own range of user IDs, both computed from the service name. You
+  never pick a number, and evaluation fails if two boxes would collide.
+- **Firewall.** bulkhead writes its own nftables table. A box accepts
+  connections only from the reverse proxy and from services that list it in
+  `reaches`. It cannot reach the LAN or other hosts, and it reaches the
+  internet only with `internet = true`. Packets with a faked source address get
+  dropped.
+- **Other hosts.** A box reaches a service on another host only through that
+  host's reverse proxy, over the tailnet.
+- **LAN segments.** A box that needs multicast discovery joins a VLAN as its
+  own device. The host pins its MAC and IP address and keeps it inside that
+  VLAN.
+- **Sandboxed units.** Units listed in `confine` see only their own files and
+  start with a strict set of systemd sandbox settings. The service can loosen
+  single settings.
+- **CPU, memory, processes.** `tier` (`critical`, `normal`, `bulk`) sets CPU
+  and I/O weight and OOM priority. `size` (`sm`, `md`, `lg`, `xl`, or one the
+  host defines) caps memory and process count. The default is `md`.
+- **Secrets.** The host decrypts them and hands each box its own, read-only.
 
-## What the example host gets
+## The example host
 
-`nixosConfigurations.example` runs the fixtures of this repository and the
-three boxes of [examples/shared-postgres](examples/shared-postgres/).
-linkding and freshrss each reach the `postgres` box. Neither app reaches the
-other, and the database reaches neither app.
-The table and the excerpt of its nftables file below are generated from that
-host, and `just example-output` regenerates them.
+`nixosConfigurations.example` runs the boxes from
+[examples/shared-postgres](examples/shared-postgres/). linkding and freshrss
+both talk to postgres. They cannot reach each other, and postgres cannot reach
+either of them. `just example-output` generates the table and the firewall
+excerpt below from that host.
 
 <!-- example-output:begin -->
 | service | host | domain | box address | UID range | reaches |
@@ -139,7 +129,7 @@ table inet boxes {
 ```
 <!-- example-output:end -->
 
-## Using it from another flake
+## Using it in your flake
 
 ```nix
 {
@@ -155,34 +145,27 @@ table inet boxes {
 }
 ```
 
-bulkhead runs the boxes and their fence. It configures no reverse proxy and
-no secret backend: it writes what those need into its own options, and the
-importing flake translates them for the tools it runs. An importing flake can
-also add fields to `flake.services` and its own runtimes. The
-`service-modules` specification in [`openspec/specs`](openspec/specs) lists
-these options and which side sets each.
+bulkhead brings no reverse proxy and no secret manager. It writes routes and
+secrets into its own options, and your flake hands them to whatever you run.
+Two adapters cover the usual case: `bulkhead-traefik` for Traefik and
+`bulkhead-agenix-rekey` for agenix. See [docs/adapters.md](docs/adapters.md).
+The `service-modules` spec in [`openspec/specs`](openspec/specs) lists every
+option.
 
-Two adapters translate those options for common tools:
-`bulkhead-traefik` serves the boxes through Traefik, and
-`bulkhead-agenix-rekey` decrypts their secrets with agenix.
-[docs/adapters.md](docs/adapters.md) describes both.
+## Deploying
 
-## Deploying boxes
-
-Host and boxes deploy separately. A change inside one box deploys only that
-box, and a host deploy leaves running boxes alone. A change to `reaches` or
-`ports` touches both sides, so the host goes first, then the box. `config.bulkhead.lib.deployRsProfiles` returns a
-deploy-rs profile per box. [docs/deploys.md](docs/deploys.md) describes the
-profiles, the contract and the deploy-rs setup.
+The host and its boxes deploy separately. Changing one box deploys only that
+box, and deploying the host leaves running boxes alone. Changing `reaches` or
+`ports` affects both, so deploy the host first, then the box. With deploy-rs,
+`config.bulkhead.lib.deployRsProfiles` gives you one profile per box. See
+[docs/deploys.md](docs/deploys.md).
 
 ## Checks
 
-Every box gets a NixOS VM test, `checks.<system>.box-<service>`. It boots the
-box next to the boxes it reaches and fails when the box breaks its isolation:
-a unit does not start, a file has a foreign owner, a confined unit leaves its
-sandbox, or a declared port or edge does not connect. A service adds its own
-test script in `test`. [docs/checks.md](docs/checks.md) describes the script's
-interface, the test credentials and the checks bulkhead runs on itself.
+Every box gets a VM test, `checks.<system>.box-<service>`. It boots the box
+with the boxes it talks to and fails if a unit does not start, a file has the
+wrong owner, a sandboxed unit escapes, or a declared connection does not work.
+A service can add its own test script. See [docs/checks.md](docs/checks.md).
 
 ## License
 
