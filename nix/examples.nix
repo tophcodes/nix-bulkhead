@@ -1,5 +1,5 @@
 # A host that runs every fixture box and the boxes of examples/shared-postgres
-# behind both adapters. It has no hardware behind it and is never activated:
+# behind both adapters, and the systems of its NixOS boxes. It has no hardware behind it and is never activated:
 # `nix flake check` evaluates it, so a change that stops a box from
 # evaluating, or trips one of the host's assertions, fails here.
 {
@@ -93,6 +93,17 @@ in {
     # host module (`nixos`) would add it.
     failedWith = module: failed (self.nixosConfigurations.example.extendModules {modules = [module];}).config;
     machineB = (config.bulkhead.lib.placementOf "box-check-b").machine;
+    # box-check-a with a nixpkgs configuration of its own, on the example host.
+    optedOut = (config.bulkhead.lib.mkBoxedService (config.flake.boxes.box-check-a
+      // {
+        name = "box-check-a";
+        boxSystem.config.allowUnfree = true;
+      })).systemFor {host = "example";};
+    # The adapter with deploy-rs' activate.custom reduced to the system.
+    deployRs = config.bulkhead.lib.deployRsProfiles {
+      host = "example";
+      deployRs.activate.custom = system: _: system;
+    };
     # A test host with a credential whose generator reads another secret.
     dependent =
       (inputs.nixpkgs.lib.nixosSystem {
@@ -175,8 +186,23 @@ in {
       via = "lan";
       service = "box-check-a";
     }) "lan";
+    assert expect "a host in another time zone than its boxes" (failedWith {time.timeZone = "Europe/Berlin";}) [
+      "host 'example' runs in time zone Europe/Berlin, and bulkhead.boxSystem puts its boxes in UTC; set bulkhead.boxSystem.hosts.example.timeZone"
+    ];
+    assert expect "a box with its own nixpkgs configuration" (optedOut.config.nixpkgs.config.allowUnfree or false) true;
+    assert expect "the host of a box with its own nixpkgs configuration" (failed host) [];
+    assert expect "a box's `boxSystem` with a field it cannot set" (builtins.tryEval (config.bulkhead.lib.boxSystemFor "example" {timeZone = "UTC";})).success false;
+    assert expect "the deploy-rs profiles of the example host" (lib.mapAttrs (_: p: p.profilePath) deployRs.profiles) {
+      box-box-check-a = "/nix/var/nix/profiles/per-container/box-check-a/system";
+      box-box-check-b = "/nix/var/nix/profiles/per-container/box-check-b/system";
+      box-box-check-stranger = "/nix/var/nix/profiles/per-container/box-check-st/system";
+      box-freshrss = "/nix/var/nix/profiles/per-container/freshrss/system";
+      box-linkding = "/nix/var/nix/profiles/per-container/linkding/system";
+      box-postgres = "/nix/var/nix/profiles/per-container/postgres/system";
+    };
       pkgs.writeText "examples" ''
         ${builtins.unsafeDiscardStringContext self.nixosConfigurations.example.config.system.build.toplevel.drvPath}
+        ${lib.concatMapStringsSep "\n" (s: builtins.unsafeDiscardStringContext s.config.system.build.toplevel.drvPath) (lib.attrValues self.boxSystems.example)}
       '';
   };
 }
