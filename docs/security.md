@@ -40,6 +40,18 @@ Inside a NixOS container, a unit listed in `confine` sees only its own
 closure. An attacker in that unit cannot read the box's other files, such as
 the files of the box's other units.
 
+Such a unit also runs under bulkhead's hardening baseline. An attacker in it
+holds no capabilities and gains none through a setuid file. The attacker
+cannot open devices, write outside the paths its unit declares, or read
+`/home`. Kernel tunables, modules, logs, the clock, the hostname and the
+control groups stay out of reach. The unit sees only its own processes, opens
+only Unix, IPv4 and IPv6 sockets, and creates no namespaces. It cannot use
+realtime scheduling or map memory that is writable and executable at once.
+Its system calls are native calls from systemd's `@system-service` set,
+without the `@privileged` and `@resources` groups. A box can loosen one of
+these directives for one unit; the box check still fails a unit whose
+`systemd-analyze security` exposure exceeds 2.0.
+
 ## What stays open
 
 The open points fall into three groups. The first group stays open under

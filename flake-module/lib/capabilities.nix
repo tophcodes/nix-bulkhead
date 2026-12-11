@@ -1,4 +1,5 @@
-# The capabilities and system calls a box keeps, under `config.bulkhead.lib`.
+# The capabilities and system calls a box keeps, and the sandbox its confined
+# units start from, under `config.bulkhead.lib`.
 {
   config,
   lib,
@@ -88,5 +89,39 @@ in {
       "userfaultfd"
       "vmsplice"
     ];
+
+    # The sandbox directives every unit in a NixOS box's `confine` starts
+    # from. The confinement hook sets each at `mkDefault` priority: a value
+    # the service's NixOS module or the box sets replaces the baseline's
+    # value for that directive. A box that has to override its module's value
+    # uses `mkForce`.
+    unitHardening = {
+      CapabilityBoundingSet = "";
+      DeviceAllow = "";
+      LockPersonality = true;
+      MemoryDenyWriteExecute = true;
+      NoNewPrivileges = true;
+      PrivateDevices = true;
+      PrivateTmp = true;
+      PrivateUsers = true;
+      ProcSubset = "pid";
+      ProtectClock = true;
+      ProtectControlGroups = true;
+      ProtectHome = true;
+      ProtectHostname = true;
+      ProtectKernelLogs = true;
+      ProtectKernelModules = true;
+      ProtectKernelTunables = true;
+      ProtectProc = "invisible";
+      ProtectSystem = "strict";
+      RemoveIPC = true;
+      RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6"];
+      RestrictNamespaces = true;
+      RestrictRealtime = true;
+      RestrictSUIDSGID = true;
+      SystemCallArchitectures = "native";
+      SystemCallFilter = ["@system-service" "~@privileged" "~@resources"];
+      UMask = "0077";
+    };
   };
 }

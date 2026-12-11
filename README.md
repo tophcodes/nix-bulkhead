@@ -87,7 +87,10 @@ declaration, and the `postgres` and `freshrss` boxes next to it.
   bridge as a separate device. A bridge-family table pins its MAC and IPv4
   address and limits it to its segment.
 - **Confinement.** The units named in `confine` run under systemd's
-  `confinement`, so each one sees only its own closure.
+  `confinement`, so each one sees only its own closure. Each also starts
+  from bulkhead's hardening baseline of sandbox directives. A directive the
+  service's NixOS module or the box sets replaces the baseline's value for
+  that directive alone.
 - **Priority tiers.** `critical`, `normal` and `bulk` map to slices with CPU
   and I/O weights of 1000, 100 and 10 and to OOM score adjustments.
 - **Credentials.** Encrypted files are decrypted on the host and handed in

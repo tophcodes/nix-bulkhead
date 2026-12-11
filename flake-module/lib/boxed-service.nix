@@ -144,12 +144,15 @@ in {
                 # A confined unit sees only its own closure, so it gets the
                 # CA certificates, resolv.conf and the hosts file bound in,
                 # plus the variables common TLS stacks read certificates from.
+                # Its sandbox starts from the hardening baseline.
                 systemd.services =
                   lib.genAttrs confine (_: {
                     confinement.enable = true;
                     confinement.packages = [pkgs.cacert];
                     environment = lib.genAttrs ["SSL_CERT_FILE" "NODE_EXTRA_CA_CERTS" "REQUESTS_CA_BUNDLE"] (_: lib.mkDefault caBundle);
-                    serviceConfig.BindReadOnlyPaths = ["/etc/resolv.conf" "/etc/hosts"];
+                    serviceConfig =
+                      lib.mapAttrs (_: lib.mkDefault) lib'.unitHardening
+                      // {BindReadOnlyPaths = ["/etc/resolv.conf" "/etc/hosts"];};
                   })
                   // {
                     # The box's addresses and routes on the links nspawn moved
