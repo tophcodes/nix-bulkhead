@@ -75,22 +75,8 @@
       };
       # The module hands the postgres driver to linkding through PYTHONPATH,
       # which is outside the closure a confined unit sees.
-      # The serviceConfig closes what the module's own sandbox leaves open:
-      # capabilities, address families, namespaces and system calls.
       systemd.services = lib.genAttrs ["linkding-setup" "linkding" "linkding-background-tasks"] (_: {
         confinement.packages = config.services.linkding.package.optional-dependencies.postgres;
-        serviceConfig = {
-          CapabilityBoundingSet = "";
-          DeviceAllow = "";
-          LockPersonality = true;
-          MemoryDenyWriteExecute = true;
-          ProcSubset = "pid";
-          RestrictAddressFamilies = ["AF_UNIX" "AF_INET" "AF_INET6"];
-          RestrictNamespaces = true;
-          SystemCallArchitectures = "native";
-          SystemCallFilter = ["@system-service" "~@privileged" "~@resources"];
-          UMask = "0077";
-        };
       });
     };
   };

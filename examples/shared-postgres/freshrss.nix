@@ -66,41 +66,21 @@
       # The pool's master runs as the pool user from the start. As root it
       # would look the user up by name, and a confined unit has no
       # /etc/passwd to look in.
-      # nixpkgs' pool unit carries almost no sandboxing; these are the
-      # settings the freshrss module gives its own units, plus no
-      # capabilities and only the address families PHP uses.
       systemd.services.phpfpm-freshrss = {
         confinement.packages = [config.services.freshrss.package];
         serviceConfig = {
           User = "freshrss";
           Group = "freshrss";
           BindPaths = [config.services.freshrss.dataDir];
-          CapabilityBoundingSet = "";
-          DeviceAllow = "";
-          LockPersonality = true;
-          NoNewPrivileges = true;
-          PrivateDevices = true;
-          PrivateTmp = true;
-          PrivateUsers = true;
-          ProcSubset = "pid";
-          ProtectClock = true;
-          ProtectControlGroups = true;
-          ProtectHome = true;
-          ProtectHostname = true;
-          ProtectKernelLogs = true;
-          ProtectKernelModules = true;
-          ProtectKernelTunables = true;
-          ProtectProc = "invisible";
+          # nixpkgs' pool unit sets `ProtectSystem = "full"` and adds
+          # AF_NETLINK for postfix's sendmail, which FreshRSS does not call.
           ProtectSystem = lib.mkForce "strict";
-          RemoveIPC = true;
           RestrictAddressFamilies = lib.mkForce ["AF_UNIX" "AF_INET" "AF_INET6"];
-          RestrictNamespaces = true;
-          RestrictRealtime = true;
-          RestrictSUIDSGID = true;
-          SystemCallArchitectures = "native";
           # php-fpm changes the owner of its socket and its own limits, so
-          # the freshrss module's "~@privileged" and "~@resources" kill it.
+          # "~@privileged" and "~@resources" kill it.
           SystemCallFilter = ["@system-service"];
+          # The freshrss module's own units write the data directory with
+          # this umask; the pool shares their files through the group.
           UMask = "0007";
         };
       };
