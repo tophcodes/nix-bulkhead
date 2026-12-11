@@ -43,8 +43,8 @@ in {
     # Python for the NixOS test driver, or a function of
     # `{ pkgs, ports, edges }` that returns it. The check runs it after its
     # isolation subtests, with `test.timeout` seconds (600 by default), and
-    # hands it `box`, `boxes`, `host`, `as_proxy` and `subtest`; the README's
-    # "Checks" section describes them.
+    # hands it `box`, `boxes`, `host`, `as_proxy` and `subtest`; docs/checks.md
+    # describes them.
     #
     # An edge to a service on another host goes to the target's domain on
     # port 443. The host carries it over the tailnet to a cross-host entry
