@@ -91,8 +91,11 @@ declaration, and the `postgres` and `freshrss` boxes next to it.
   from bulkhead's hardening baseline of sandbox directives. A directive the
   service's NixOS module or the box sets replaces the baseline's value for
   that directive alone.
-- **Priority tiers.** `critical`, `normal` and `bulk` map to slices with CPU
-  and I/O weights of 1000, 100 and 10 and to OOM score adjustments.
+- **Priority tiers and sizes.** `critical`, `normal` and `bulk` map to slices
+  with CPU and I/O weights of 1000, 100 and 10 and to OOM score adjustments.
+  Each box runs in its own slice below its tier's slice, bounded by the memory
+  and process limit its host's `bulkhead.sizes` grants the service's `size`:
+  `sm`, `md` (the default), `lg` or `xl`, or a size the host adds.
 - **Credentials.** Encrypted files are decrypted on the host and handed in
   read-only, as systemd credentials for a NixOS box and as files under
   `/run/secrets` for a pod.

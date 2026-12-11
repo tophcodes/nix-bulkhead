@@ -115,10 +115,12 @@ except for units in `confine`.
 ### Gaps
 
 **Resources.** The priority tiers set CPU and I/O weights and an OOM score.
-They set no upper bound. A box can fill its host's memory until the OOM killer
-picks a victim, fill the file system that holds its data directory, start
-processes until the host runs out of PIDs, and fill shared kernel tables such
-as conntrack. Each of these degrades every other box on the host.
+A box's size bounds its memory and its process count, so the kernel reclaims
+or kills inside a box that reaches its bound. The bound counts no swap: on a
+host with swap, a box swaps past it. Nothing checks that the sizes of a host's
+boxes fit its memory. A box can still fill the file system that holds its data
+directory and fill shared kernel tables such as conntrack, and either degrades
+every other box on the host.
 
 No scheduler watches the hosts. The operator places each box by importing it
 on a host, and has to watch memory, disk and process counts per box, keep
