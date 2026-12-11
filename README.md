@@ -91,44 +91,6 @@ the `postgres` and `freshrss` boxes.
   host defines) caps memory and process count. The default is `md`.
 - **Secrets.** The host decrypts them and hands each box its own, read-only.
 
-## The example host
-
-`nixosConfigurations.example` runs the boxes from
-[examples/shared-postgres](examples/shared-postgres/). linkding and freshrss
-both talk to postgres. They cannot reach each other, and postgres cannot reach
-either of them. `just example-output` generates the table and the firewall
-excerpt below from that host.
-
-<!-- example-output:begin -->
-| service | host | domain | box address | UID range | reaches |
-| --- | --- | --- | --- | --- | --- |
-| postgres | example | none | 10.250.98.74 | 557907968 to 557973503 | none |
-| linkding | example | links.example.org | 10.250.213.58 | 589496320 to 589561855 | postgres:5432 |
-| freshrss | example | rss.example.org | 10.250.146.30 | 863895552 to 863961087 | postgres:5432 |
-
-```nft
-table inet boxes {
-  ...
-  chain prerouting {
-    ...
-    iifname "ve-freshrss" ip saddr != 10.250.146.30 counter name spoofed drop
-    iifname "ve-linkding" ip saddr != 10.250.213.58 counter name spoofed drop
-    iifname "ve-postgres" ip saddr != 10.250.98.74 counter name spoofed drop
-  }
-  ...
-  chain forward {
-    ...
-    iifname "ve-*" ct state new ip daddr != @addresses ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } counter name private drop
-    ...
-    ip saddr 10.250.146.30 ip daddr 10.250.98.74 tcp dport 5432 accept
-    ip saddr 10.250.213.58 ip daddr 10.250.98.74 tcp dport 5432 accept
-    drop
-  }
-  ...
-}
-```
-<!-- example-output:end -->
-
 ## Using it in your flake
 
 ```nix

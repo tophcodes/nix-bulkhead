@@ -1,8 +1,8 @@
-# What README.md shows of the example host: a table of where postgres,
-# linkding and freshrss run, and the lines of the host's generated nftables
-# file that fence them. `checks.<system>.example-output` fails when the README's block between
-# the `example-output` markers differs from the fragment; `just
-# example-output` rewrites the block.
+# What examples/shared-postgres/README.md shows of the example host: a table
+# of where postgres, linkding and freshrss run, and the lines of the host's
+# generated nftables file that fence them. `checks.<system>.example-output`
+# fails when that README's block between the `example-output` markers differs
+# from the fragment; `just example-output` rewrites the block.
 {
   config,
   lib,
@@ -41,7 +41,7 @@
     ${lib.concatMapStringsSep "\n" (name: row name boxes.${name}) shown}
   '';
 
-  readme = builtins.readFile ../README.md;
+  readme = builtins.readFile ../examples/shared-postgres/README.md;
   between = after: before: text: lib.head (lib.splitString before (lib.last (lib.splitString after text)));
   readmeBlock = lib.removePrefix "\n" (between "<!-- example-output:begin -->" "<!-- example-output:end -->" readme);
 in {
@@ -79,8 +79,8 @@ in {
         readme = readmeBlock;
         passAsFile = ["readme"];
       } ''
-        if ! diff -u --label README.md --label example-host "$readmePath" ${fragment}; then
-          echo "README.md's example output differs from the example host's; run: just example-output" >&2
+        if ! diff -u --label examples/shared-postgres/README.md --label example-host "$readmePath" ${fragment}; then
+          echo "examples/shared-postgres/README.md's example output differs from the example host's; run: just example-output" >&2
           exit 1
         fi
         touch $out

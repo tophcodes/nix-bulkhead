@@ -18,7 +18,7 @@ box name:
 fence:
     nix build .#checks.x86_64-linux.fence -L
 
-# rewrite the README's example output from the example host
+# rewrite the example output in examples/shared-postgres/README.md
 example-output:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -27,8 +27,8 @@ example-output:
       /<!-- example-output:end -->/ { skip = 0 }
       !skip { print }
       /<!-- example-output:begin -->/ { while ((getline line < fragment) > 0) print line; skip = 1 }
-    ' README.md)
-    printf '%s\n' "$updated" > README.md
+    ' examples/shared-postgres/README.md)
+    printf '%s\n' "$updated" > examples/shared-postgres/README.md
 
 # format all files
 fmt:
