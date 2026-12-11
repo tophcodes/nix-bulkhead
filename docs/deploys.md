@@ -1,29 +1,47 @@
 # Deploying boxes
 
-Host and boxes deploy separately: the host's NixOS system does not contain the
-boxes' systems. Each NixOS box starts from its own profile,
-`/nix/var/nix/profiles/per-container/<machine>/system`, so a change inside one
-box deploys only that box and leaves the host's system as it was.
-`flake.boxSystems.<host>.<service>` holds the system of each NixOS box a host
-in `flake.nixosConfigurations` imports.
+The host and its boxes deploy separately. Each NixOS box has its own NixOS
+system, and the host's system does not include it. The host starts each box
+from the box's own profile:
 
-`bulkhead.boxSystem` sets what the boxes are evaluated with: `nixpkgs`,
-`overlays`, `config`, `timeZone` and `system`, for the fleet and, under
-`hosts.<host>`, for one host. A host whose own nixpkgs or time zone differs
-fails its evaluation. A box that needs another nixpkgs, overlays or nixpkgs
-configuration sets `boxSystem` in its declaration.
+```
+/nix/var/nix/profiles/per-container/<machine>/system
+```
 
-Host and box agree on a contract, a hash over what both derive from the box's
-declaration: its placement, ports, edges, credentials and data directory. The
-host refuses to start a box system built for another contract, and a box
-deploy for another contract fails. A change to `reaches` or `ports` therefore
-needs a host deploy before the box deploy. A box without a profile is skipped
-at boot and starts with its first deploy; a host removes the profiles of boxes
-it no longer runs.
+So changing one box deploys only that box, and the host's system stays the
+same. The flake exposes every box system as
+`flake.boxSystems.<host>.<service>`.
 
-With deploy-rs, `config.bulkhead.lib.deployRsProfiles` returns a profile
-`box-<service>` per box of a host and their order after the host's system
-profile:
+Pods are the exception: their images are part of the host's system and deploy
+with the host.
+
+## What a box is built with
+
+`bulkhead.boxSystem` sets `nixpkgs`, `overlays`, `config`, `timeZone` and
+`system` for all boxes, and under `hosts.<host>` for the boxes of one host.
+Evaluation fails if a host uses a different nixpkgs or time zone than its
+boxes. A single box can set its own `boxSystem` in its declaration.
+
+## Host and box have to match
+
+Some settings live on both sides: the box's addresses, ports, connections,
+secrets and data directory. bulkhead hashes them into a contract. The host
+and the box system each carry the contract they were built for.
+
+- The host refuses to start a box system whose contract does not match.
+- A box deploy whose contract does not match fails and leaves the box as it
+  was.
+
+That is why changing `reaches` or `ports` needs a host deploy first and a box
+deploy second.
+
+A box without a profile is skipped at boot and starts on its first deploy.
+When a host stops running a box, it deletes that box's profile.
+
+## Deploying with deploy-rs
+
+`config.bulkhead.lib.deployRsProfiles` returns one profile per box, named
+`box-<service>`, plus the order to deploy them in after the host:
 
 ```nix
 flake.deploy.nodes.alpha = let
@@ -38,13 +56,15 @@ in {
 };
 ```
 
-`deploy .#alpha.box-linkding` evaluates, builds and activates linkding alone.
-The activation switches the running box inside its container, so only the
-units whose configuration changed restart. `deploy .#alpha` deploys the host
-and then each box. The adapter relies on deploy-rs' `autoRollback` to set a
-box's profile back when its activation fails.
+- `deploy .#alpha.box-linkding` builds and activates linkding alone. The
+  running box switches to the new system in place, so only units that changed
+  restart.
+- `deploy .#alpha` deploys the host, then every box.
 
-A host deploy that changes the fence loads the new rules into the running
-fence. A host deploy that adds a box leaves the running boxes running.
+If a box fails to activate, deploy-rs' `autoRollback` puts the old profile
+back.
 
-Pods keep their images in the host's system and deploy with it.
+## Host deploys and running boxes
+
+A host deploy that changes the firewall reloads the rules in place. Adding a
+box to a host does not restart the boxes that already run there.
