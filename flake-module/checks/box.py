@@ -70,6 +70,37 @@ with subtest("every file in the box is owned by one of its IDs"):
         foreign += [line for line in listing(layers) if not owned(*line.split(" ", 2)[:2]) and line.split(" ", 1)[0] != "0" and not copied_up(line)]
     assert foreign == [], "\n".join(foreign)
 
+def shown_bound(value):
+    # What `systemctl show` prints for a bound in systemd's syntax: bytes or
+    # a count, or "infinity". Known limitation: a percentage, which systemd
+    # resolves against the host's memory or PID limit, fails the check.
+    value = str(value).strip()
+    if value == "infinity":
+        return value
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([KMGTPE]?)B?", value)
+    if not m:
+        raise ValueError(f"the box check reads no bound of the form {value!r}")
+    from decimal import Decimal
+    return str(int(Decimal(m[1]) * 1024 ** " KMGTPE".index(m[2] or " ")))
+
+with subtest(f"{box} runs under the bounds of size {me['size']}"):
+    sl = me["slice"]
+    shown = dict(line.split("=", 1) for line in host.succeed(f"systemctl show {shlex.quote(sl)} -p MemoryMax -p TasksMax -p ControlGroup").splitlines())
+    want = {"MemoryMax": shown_bound(me["bounds"]["memory"]), "TasksMax": shown_bound(me["bounds"]["tasks"])}
+    got = {k: shown[k] for k in want}
+    assert got == want, f"{sl}: got {got}, want {want}"
+    cgroup = shown["ControlGroup"]
+    # Directly below its tier's slice; the machine part holds no dash.
+    tier_slice = sl.rsplit("-", 1)[0] + ".slice"
+    assert cgroup.split("/")[-2] == tier_slice, f"{sl} sits at {cgroup}, not below {tier_slice}"
+    if is_pod(box):
+        for c in me["containers"]:
+            path = host.succeed(f"podman inspect -f '{{{{.State.CgroupPath}}}}' {c}").strip()
+            assert path.startswith(cgroup + "/"), f"container {c} runs in {path}, outside {cgroup}"
+    else:
+        unit_slice = host.succeed(f"systemctl show container@{machine_of(box)} -p Slice --value").strip()
+        assert unit_slice == sl, f"container@{machine_of(box)} runs in {unit_slice}, not {sl}"
+
 for unit in me["confine"]:
     with subtest(f"{unit} runs sandboxed and confined"):
         m = machine_of(box)

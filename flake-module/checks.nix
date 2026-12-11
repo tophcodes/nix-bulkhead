@@ -10,7 +10,7 @@
   lib,
   ...
 }: let
-  inherit (config.bulkhead.lib) placementOf fenceOf edgesOf refusedSystemCalls keptCapabilities podCapabilities checkHost checkTest;
+  inherit (config.bulkhead.lib) placementOf fenceOf sliceOf edgesOf refusedSystemCalls keptCapabilities podCapabilities checkHost checkTest;
   inherit (config.flake) services;
   hostModulesOf = config.flake.modules.nixos;
   cfg = config.bulkhead.checks;
@@ -316,6 +316,11 @@ in {
                 b
                 // fenceOf n
                 // {
+                  # The box's slice and the bounds its size grants on the
+                  # test host.
+                  slice = sliceOf n;
+                  inherit (services.${n}) size;
+                  bounds = nodes.host.bulkhead.sizes.${services.${n}.size};
                   test =
                     b.test
                     // {
