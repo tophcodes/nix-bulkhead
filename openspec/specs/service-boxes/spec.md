@@ -84,6 +84,14 @@ The host SHALL build both ends of every link of a box, for a NixOS container as 
 - **WHEN** a service in a NixOS box that declares a LAN segment starts
 - **THEN** the box's link on that segment carries the MAC and address the host derived for it
 
+### Requirement: A host switch changes the fence in place
+A switch of the host's system that changes the fence SHALL load the new fence into the running unit that holds it, without stopping that unit. Every box that runs before the switch, stays in the new system and whose own units on the host the switch leaves unchanged SHALL keep running, along with its container. bulkhead's own flake SHALL have a NixOS VM test `checks.<system>.firewall-reload` that fails when such a switch restarts the fence's unit or a running box.
+
+#### Scenario: A switch adds a box
+- **WHEN** a host runs box `a` and switches to a system that also runs box `b`
+- **THEN** the fence admits `b`'s address
+- **AND** `a`'s container and units keep running from before the switch
+
 ### Requirement: Only the proxy and declared edges reach a box
 A box SHALL answer on its own address. Its host SHALL admit connections to it from the proxy, to the box's declared ports, and from boxes and host services that declare an edge to it, to the edge's port, and SHALL refuse all others, including native processes and other boxes.
 

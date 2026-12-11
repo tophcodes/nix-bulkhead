@@ -209,6 +209,9 @@ units whose configuration changed restart. `deploy .#alpha` deploys the host
 and then each box. The adapter relies on deploy-rs' `autoRollback` to set a
 box's profile back when its activation fails.
 
+A host deploy that changes the fence loads the new rules into the running
+fence. A host deploy that adds a box leaves the running boxes running.
+
 Pods keep their images in the host's system and deploy with it.
 
 ## Checks
@@ -297,6 +300,12 @@ boxes that cover every variant of a box declaration. It also checks its
 fixtures one by one (`just box box-check-b`), evaluates a host that runs
 all of them and their box systems (`just test`), and deploys a box into its
 profile the way the deploy-rs adapter does (`checks.<system>.deploy`).
+`checks.<system>.stale-profiles` removes the profiles of boxes a host no longer
+runs, and `checks.<system>.firewall-reload` switches a host to a system with
+one more box and fails when a running box restarts. The evaluation checks
+`cross-host-edges`, `service-domains` and `importer` pin the cross-host entry
+points, the domains of native services, and what a flake without boxes gets
+from bulkhead.
 
 ## License
 
