@@ -80,14 +80,15 @@ in {
     # Traffic to other boxes (10.250.0.0/16) and to `hostLan`, the host's LAN
     # address its resolver gives for its domains, stays on the link to the
     # host: through the router it would arrive as a LAN client, which the
-    # host drops.
+    # host drops. `hostLan` may be a shell expression, such as "$host_lan",
+    # that expands to the address or to nothing.
     segmentRoutes = ip: linkOf: hostAddress: hostLan: segments:
       ''
         ${ip} route replace 224.0.0.0/4 dev ${linkOf (lib.findFirst (s: s.gateway != null) (lib.head segments) segments)}
       ''
       + lib.concatMapStrings (s: ''
         ${ip} route replace 10.250.0.0/16 via ${hostAddress}
-        ${lib.optionalString (hostLan != null) "${ip} route replace ${hostLan}/32 via ${hostAddress}"}
+        ${lib.optionalString (hostLan != null) ''[ -z "${hostLan}" ] || ${ip} route replace "${hostLan}/32" via ${hostAddress}''}
         ${ip} route replace ${cfg.houseNetwork} via ${s.gateway} dev ${linkOf s}
       '') (lib.filter (s: s.gateway != null) segments);
   };

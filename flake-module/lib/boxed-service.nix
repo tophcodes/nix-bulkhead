@@ -49,6 +49,15 @@ in {
     # An edge to a service on another host goes to the target's domain on
     # port 443. The host carries it over the tailnet to a cross-host entry
     # point of the target host's proxy (crossHostEntryPointsInto).
+    #
+    # `boxSystem` sets `nixpkgs`, `overlays` or `config` for this box on every
+    # host, over `bulkhead.boxSystem`.
+    #
+    # Returns `.service`, the declaration; `.nixos`, the host module; and
+    # `.systemFor { host; test ? false; }`, the box's own NixOS system for the
+    # host named `host`, with `test.box` when `test` is set. The host starts
+    # the box from its per-container profile, which a box deploy sets to that
+    # system; on the test host of the checks it starts the system directly.
     mkBoxedService = {
       name,
       box,
@@ -58,6 +67,7 @@ in {
       user ? null,
       nixos ? null,
       test ? {},
+      boxSystem ? {},
       ...
     } @ args: let
       common = lib'.common {
@@ -66,22 +76,157 @@ in {
         credentials = lib'.credentialsOf credentials;
       };
       inherit (common) placement declared edges segments;
+
+      # What the host and the box's system both derive from the declaration.
+      # A box system runs only on a host built for the same contract.
+      contract = builtins.hashString "sha256" (builtins.toJSON {
+        inherit placement data user segments;
+        inherit (declared) ports;
+        inherit (common) pinned;
+        credentials = lib.attrNames credentials;
+        edges = map (e: {
+          inherit (e) service port;
+          address = edges.${e.service}.${e.port};
+        }) (lib'.edgesOf name);
+      });
+
+      # The box's links, as both the host and the box build them. The box
+      # reads the host's LAN address from the credential `bulkhead.host-lan`
+      # at runtime, so its system does not depend on the host.
+      networkOf = pkgs: hostLan:
+        lib'.boxNetwork pkgs {
+          inherit placement segments hostLan;
+          pod = false;
+        };
+
+      systemFor = {
+        host,
+        test ? false,
+      }: let
+        settings = lib'.boxSystemFor host boxSystem;
+      in
+        settings.nixpkgs.lib.nixosSystem {
+          modules =
+            lib.optional (test && common.testOverride != null) common.testOverride
+            ++ [
+              box
+              lib'.credentialFiles
+              ({
+                config,
+                pkgs,
+                ...
+              }: let
+                caBundle = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+                network = networkOf pkgs "$host_lan";
+              in {
+                _module.args = {
+                  inherit edges;
+                  inherit (declared) ports;
+                };
+
+                nixpkgs = {
+                  hostPlatform = settings.system;
+                  inherit (settings) overlays config;
+                };
+
+                # What nixos-containers sets for a container it evaluates
+                # itself.
+                boot.isNspawnContainer = true;
+                networking.hostName = lib.mkDefault placement.machine;
+                networking.useDHCP = false;
+
+                # The contract this system was built for, which the host
+                # compares with its own before it starts or switches the box.
+                system.systemBuilderCommands = ''
+                  printf %s ${contract} > $out/bulkhead-contract
+                '';
+
+                # A confined unit sees only its own closure, so it gets the
+                # CA certificates, resolv.conf and the hosts file bound in,
+                # plus the variables common TLS stacks read certificates from.
+                systemd.services =
+                  lib.genAttrs confine (_: {
+                    confinement.enable = true;
+                    confinement.packages = [pkgs.cacert];
+                    environment = lib.genAttrs ["SSL_CERT_FILE" "NODE_EXTRA_CA_CERTS" "REQUESTS_CA_BUNDLE"] (_: lib.mkDefault caBundle);
+                    serviceConfig.BindReadOnlyPaths = ["/etc/resolv.conf" "/etc/hosts"];
+                  })
+                  // {
+                    # The box's addresses and routes on the links nspawn moved
+                    # in, before any unit with default dependencies starts. A
+                    # move into another namespace drops an interface's
+                    # addresses.
+                    box-network = {
+                      description = "Addresses and routes of the box";
+                      unitConfig.DefaultDependencies = false;
+                      wantedBy = ["sysinit.target"];
+                      before = ["sysinit.target" "network-pre.target"];
+                      serviceConfig = {
+                        Type = "oneshot";
+                        RemainAfterExit = true;
+                        # Absent on a host without a LAN address.
+                        ImportCredential = "bulkhead.host-lan";
+                      };
+                      script = ''
+                        host_lan=$(cat "''${CREDENTIALS_DIRECTORY:-/nonexistent}/bulkhead.host-lan" 2>/dev/null || true)
+                        ${network.inside}
+                      '';
+                    };
+                  };
+
+                networking.hosts = lib.optionalAttrs (common.pinned != []) {
+                  ${placement.hostAddress} = common.pinned;
+                };
+
+                time.timeZone = lib.mkDefault settings.timeZone;
+
+                users = lib.mkIf (user != null) {
+                  users.${user} = {
+                    uid = lib'.userId;
+                    group = lib.mkDefault user;
+                    isSystemUser = lib.mkDefault true;
+                  };
+                  groups.${user}.gid = lib'.userId;
+                };
+
+                assertions =
+                  map (unit: {
+                    assertion = config.systemd.services.${unit}.serviceConfig ? ExecStart || config.systemd.services.${unit}.script != "";
+                    message = "box '${name}' lists '${unit}' in `confine`, but the box runs no such unit";
+                  })
+                  confine;
+
+                networking.firewall.allowedTCPPorts = lib.attrValues declared.ports;
+                # The host's resolver, at the host's end of the veth pair. The
+                # host's own resolv.conf names resolvers on the host's
+                # loopback, which the box does not share.
+                networking.useHostResolvConf = false;
+                networking.nameservers = [placement.hostAddress];
+              })
+            ];
+        };
     in {
       service = lib'.serviceOf lib'.mkBoxedService args;
+
+      inherit systemFor;
 
       nixos = {
         config,
         pkgs,
         ...
       }: let
-        # The box's own modules shadow `config`.
-        hostConfig = config;
-        caBundle = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-        network = lib'.boxNetwork pkgs {
-          inherit placement segments;
-          pod = false;
-          hostLan = config.bulkhead.addresses.lan;
-        };
+        network = networkOf pkgs config.bulkhead.addresses.lan;
+        hostLan = config.bulkhead.addresses.lan;
+        # Where the host finds the system the box starts: its profile, or on
+        # the test host the system itself.
+        system =
+          if config.bulkhead.testHost
+          then
+            (systemFor {
+              host = config.networking.hostName;
+              test = true;
+            }).config.system.build.toplevel
+          else "/nix/var/nix/profiles/per-container/${placement.machine}/system";
         # The fields of the box's container its confinement depends on, as
         # bulkhead builds them. The box's host module may set any other field,
         # such as `bindMounts`.
@@ -110,6 +255,7 @@ in {
             # Bound without an ID mapping: a mapped mount makes the box's root
             # host root for every file on it.
             ++ lib.optional (data != null) "--bind=${data}:${data}"
+            ++ lib.optional (hostLan != null) "--set-credential=bulkhead.host-lan:${hostLan}"
             ++ lib.mapAttrsToList (id: _: "--load-credential=${id}:${config.bulkhead.secrets.${common.secret id}.path}") credentials;
         };
         # Fields bulkhead leaves at nixos-containers' defaults: the box's
@@ -137,6 +283,11 @@ in {
             message = "the host module of box '${name}' changes `${field}` of its container, which bulkhead sets to confine the box";
           }) (confinement // unset);
 
+        # The contract the host was built for, and the machine name, which
+        # the host reads back when the box leaves it.
+        environment.etc."bulkhead/boxes/${name}/contract".text = contract;
+        environment.etc."bulkhead/boxes/${name}/machine".text = placement.machine;
+
         # The box's links (boxNetwork), complete before nspawn starts. nspawn
         # moves the inside ends into the box and back to the host when the
         # box stops, so a restart of the container alone, as after a reboot
@@ -155,7 +306,14 @@ in {
           requires = ["box-${name}.service"];
           after = ["box-${name}.service"];
           partOf = ["box-${name}.service"];
+          # A box without a profile waits for its first deploy, which starts
+          # it. systemd skips the unit without marking it failed.
+          unitConfig.ConditionPathExists = system;
           preStart = lib.mkBefore ''
+            if ! ${pkgs.diffutils}/bin/cmp -s /etc/bulkhead/boxes/${name}/contract ${system}/bulkhead-contract; then
+              echo "box '${name}': the host was built for contract $(cat /etc/bulkhead/boxes/${name}/contract), its system for $(cat ${system}/bulkhead-contract 2>/dev/null || echo none); deploy the box" >&2
+              exit 1
+            fi
             ${lib.optionalString (data != null) "${lib'.dataOwner pkgs} ${data} ${toString placement.uidBase}"}
             # A killed nspawn takes the box's network namespace down with the
             # inside ends, and each veth pair with them.
@@ -175,75 +333,13 @@ in {
           confinement
           // {
             autoStart = true;
-
-            config = {
-              imports =
-                lib.optional (common.testOverride != null && config.bulkhead.testHost) common.testOverride
-                ++ [
-                  box
-                  lib'.credentialFiles
-                  ({config, ...}: {
-                    # A confined unit sees only its own closure, so it gets the
-                    # CA certificates, resolv.conf and the hosts file bound in,
-                    # plus the variables common TLS stacks read certificates from.
-                    systemd.services = lib.genAttrs confine (_: {
-                      confinement.enable = true;
-                      confinement.packages = [pkgs.cacert];
-                      environment = lib.genAttrs ["SSL_CERT_FILE" "NODE_EXTRA_CA_CERTS" "REQUESTS_CA_BUNDLE"] (_: lib.mkDefault caBundle);
-                      serviceConfig.BindReadOnlyPaths = ["/etc/resolv.conf" "/etc/hosts"];
-                    });
-
-                    networking.hosts = lib.optionalAttrs (common.pinned != []) {
-                      ${placement.hostAddress} = common.pinned;
-                    };
-
-                    time.timeZone = lib.mkDefault (lib'.timeZone hostConfig);
-
-                    users = lib.mkIf (user != null) {
-                      users.${user} = {
-                        uid = lib'.userId;
-                        group = lib.mkDefault user;
-                        isSystemUser = lib.mkDefault true;
-                      };
-                      groups.${user}.gid = lib'.userId;
-                    };
-
-                    assertions =
-                      map (unit: {
-                        assertion = config.systemd.services.${unit}.serviceConfig ? ExecStart || config.systemd.services.${unit}.script != "";
-                        message = "box '${name}' lists '${unit}' in `confine`, but the box runs no such unit";
-                      })
-                      confine;
-                  })
-                ];
-              _module.args = {
-                inherit edges;
-                inherit (declared) ports;
-              };
-              # Evaluation per box: 0.6 s and 190 MB with the host's package
-              # set, 1.9 s and 420 MB with its own.
-              nixpkgs.pkgs = pkgs;
-              networking.firewall.allowedTCPPorts = lib.attrValues declared.ports;
-              # The box's addresses and routes on the links nspawn moved in,
-              # before any unit with default dependencies starts. A move into
-              # another namespace drops an interface's addresses.
-              systemd.services.box-network = {
-                description = "Addresses and routes of the box";
-                unitConfig.DefaultDependencies = false;
-                wantedBy = ["sysinit.target"];
-                before = ["sysinit.target" "network-pre.target"];
-                serviceConfig = {
-                  Type = "oneshot";
-                  RemainAfterExit = true;
-                };
-                script = network.inside;
-              };
-              # The host's resolver, at the host's end of the veth pair. The
-              # host's own resolv.conf names resolvers on the host's loopback,
-              # which the box does not share.
-              networking.useHostResolvConf = false;
-              networking.nameservers = [placement.hostAddress];
-            };
+            # The profile as the box sees it: nspawn binds
+            # per-container/<machine> at /nix/var/nix/profiles. A constant
+            # path keeps the host's system the same when the box changes.
+            path =
+              if config.bulkhead.testHost
+              then system
+              else "/nix/var/nix/profiles/system";
           };
       };
     };

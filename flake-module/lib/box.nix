@@ -300,6 +300,20 @@ in {
         '';
       });
 
+    # The values a NixOS box of host `host` is evaluated with: the fleet's
+    # `bulkhead.boxSystem`, the fields its `hosts.<host>` sets, then `own`,
+    # the box's `boxSystem`, which may set `nixpkgs`, `overlays` and `config`.
+    boxSystemFor = host: own: let
+      allowed = ["nixpkgs" "overlays" "config"];
+      bad = lib.subtractLists allowed (lib.attrNames own);
+    in
+      if bad != []
+      then throw "a box's `boxSystem` sets ${lib.concatStringsSep ", " bad}; it takes ${lib.concatStringsSep ", " allowed} alone"
+      else
+        removeAttrs cfg.boxSystem ["hosts"]
+        // lib.filterAttrs (_: v: v != null) (cfg.boxSystem.hosts.${host} or {})
+        // own;
+
     # The time zone a box takes from its host's NixOS config. A host without
     # one, such as the test host of the box checks, leaves the box on UTC.
     timeZone = hostConfig:

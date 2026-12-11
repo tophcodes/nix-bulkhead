@@ -2,6 +2,11 @@
 # `flake.services.<name>` and `flake.modules.nixos.<name>`, so the importing
 # flake also imports flake-parts' `flakeModules.modules`. The entries stay
 # raw: mkBoxedService and mkBoxedPod validate their arguments.
+#
+# `flake.boxSystems.<host>.<service>` is the NixOS system of each NixOS box
+# a host in `flake.nixosConfigurations` imports, evaluated apart from the
+# host. Listing a host's boxes reads the names in its `bulkhead.boxes` and
+# evaluates nothing of the boxes themselves.
 {
   lib,
   config,
@@ -25,4 +30,10 @@ in {
 
   config.flake.services = lib.mapAttrs (_: b: b.service) built;
   config.flake.modules.nixos = lib.mapAttrs (_: b: b.nixos) built;
+
+  config.flake.boxSystems = lib.mapAttrs (_: host:
+    lib.mapAttrs (name: _:
+      built.${name}.systemFor {host = host.config.networking.hostName;})
+    (lib.filterAttrs (_: b: b.kind == "nixos") (host.config.bulkhead.boxes or {})))
+  (config.flake.nixosConfigurations or {});
 }

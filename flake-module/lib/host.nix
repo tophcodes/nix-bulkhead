@@ -3,6 +3,29 @@
   lib' = config.bulkhead.lib;
 in {
   config.bulkhead.lib = {
+    # `<script> <old> <new> <profiles>` removes the profile below
+    # <profiles> of every box that has a directory under <old>, the previous
+    # system's /etc/bulkhead/boxes, and none under <new>, so its closure
+    # leaves the store at the next garbage collection. A profile whose
+    # machine name a box under <new> shares stays, and so does every
+    # profile no box under <old> names.
+    staleProfiles = pkgs:
+      pkgs.writeShellScript "bulkhead-stale-profiles" ''
+        old=$1 new=$2 profiles=$3
+        [ -d "$old" ] || exit 0
+        for dir in "$old"/*/; do
+          name=$(${pkgs.coreutils}/bin/basename "$dir")
+          [ -e "$new/$name" ] && continue
+          machine=$(${pkgs.coreutils}/bin/cat "$dir/machine" 2>/dev/null)
+          [ -n "$machine" ] || continue
+          if ${pkgs.coreutils}/bin/cat "$new"/*/machine 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qxF "$machine"; then
+            continue
+          fi
+          echo "removing the profile of box $name, which this host no longer runs"
+          ${pkgs.coreutils}/bin/rm -rf "''${profiles:?}/$machine"
+        done
+      '';
+
     # What a host that runs boxes needs once, however many boxes it runs. Every
     # box module imports it; the `key` makes the module system keep one copy.
     hostModule = {
@@ -12,6 +35,10 @@ in {
       ...
     }: let
       boxes = lib.mapAttrs (name: b: b // lib'.fenceOf name) config.bulkhead.boxes;
+      nixosBoxes = lib.filterAttrs (_: b: b.kind == "nixos") boxes;
+      # What this host's NixOS boxes are evaluated with, before a box's own
+      # `boxSystem`.
+      boxSystem = lib'.boxSystemFor config.networking.hostName {};
       segments = lib.concatMap (b: b.segments) (lib.attrValues boxes);
       nativeEdges = lib'.nativeEdges config.bulkhead.nativeServices;
       # The user a native service's unit runs as, which the output chain
@@ -58,6 +85,17 @@ in {
             {
               assertion = foreign == [];
               message = "container(s) ${toString foreign} run next to boxes without being one; build them with mkBoxedService";
+            }
+          ]
+          # The test host of the checks keeps UTC and the checks' nixpkgs.
+          ++ lib.optionals (nixosBoxes != {} && !config.bulkhead.testHost) [
+            {
+              assertion = toString pkgs.path == toString boxSystem.nixpkgs;
+              message = "host '${config.networking.hostName}' runs nixpkgs ${toString pkgs.path}, and bulkhead.boxSystem evaluates its boxes with ${toString boxSystem.nixpkgs}; set bulkhead.boxSystem.hosts.${config.networking.hostName}.nixpkgs";
+            }
+            {
+              assertion = lib'.timeZone config == boxSystem.timeZone;
+              message = "host '${config.networking.hostName}' runs in time zone ${lib'.timeZone config}, and bulkhead.boxSystem puts its boxes in ${boxSystem.timeZone}; set bulkhead.boxSystem.hosts.${config.networking.hostName}.timeZone";
             }
           ]
           ++ lib.concatMap (e: [
@@ -112,6 +150,15 @@ in {
             IOWeight = 10;
             ManagedOOMPreference = "prefer";
           };
+        };
+
+        # /run/current-system still names the previous system here; at boot
+        # it does not exist yet. Known limitation: a host that drops its last
+        # box no longer imports this module, so the profiles of its boxes
+        # stay.
+        system.activationScripts.bulkhead-box-profiles = {
+          deps = ["etc"];
+          text = "${lib'.staleProfiles pkgs} /run/current-system/etc/bulkhead/boxes /etc/bulkhead/boxes /nix/var/nix/profiles/per-container";
         };
 
         # Stated, so a box's traffic does not depend on another runtime, such
