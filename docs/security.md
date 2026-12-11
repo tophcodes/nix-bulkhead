@@ -1,135 +1,135 @@
-# What a box guards against
+# What a box protects against
 
-This page assumes an attacker who runs code inside one box, up to its root
-user, through a flaw in the application or a malicious image. It lists what
-that attacker cannot do, and what stays open: the shared kernel, the hardware,
-resources, the internet and the parts a box shares with its host. The
-`service-boxes` specification lists the binding requirements. bulkhead's
-fence check, a VM test over its fixture boxes, checks the ones bulkhead
-enforces on every change to bulkhead, and a box's own VM test checks the parts
-the box brings itself.
+Assume an attacker runs code inside one box, as any user up to root, through a
+bug in the app or a malicious image. This page lists what that attacker cannot
+do and what remains possible.
+
+The `service-boxes` spec has the exact requirements. bulkhead's `fence` check
+tests the parts bulkhead controls on every change to bulkhead. Each box's own
+VM test covers the parts the box brings itself.
 
 ## What the attacker cannot do
 
-- **Connect to another box.** The host admits a connection to a box from the
-  reverse proxy and from boxes that declare an edge to it, and drops every
-  other one. An attacker in a box reaches the boxes its service declared edges
-  to, on the declared ports, and no others.
-- **Reach the private network.** The host refuses a box every private address
-  except its resolver, its proxy and its edges. The LAN, the router's admin
-  page and the other hosts stay out of reach. A box that joins a LAN segment
-  reaches that segment's subnet and nothing past it.
-- **Send under another address.** The host drops packets from a box's link
-  with a source other than the box's own address. On a LAN segment, the host's
-  bridge drops frames with a MAC or IPv4 address other than the assigned pair.
-- **Use another box's files, or the host's.** Every user ID in a box maps to a
-  host ID that only that box holds. The box's root is an unprivileged user on
-  the host: a setuid file it creates grants nothing outside the box, and files
-  of other boxes and of the host stay foreign to it.
-- **Gain capabilities.** A box keeps podman's default capability set. A NixOS
-  container adds `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE` and `CAP_NET_ADMIN`, which
-  act on the box's own namespaces only. A pod that asks for more fails
-  evaluation.
-- **Call what podman's filter refuses.** The system call filter refuses
-  `io_uring`, `userfaultfd`, `add_key`, `kcmp` and the rest of podman's
-  refused list.
-- **Write a secret.** Each secret arrives read-only and only in the box that
+- **Connect to other boxes.** The host lets a connection into a box only from
+  the reverse proxy and from services that list the box in `reaches`. From
+  inside a box, the attacker reaches only those boxes and ports the service
+  declared.
+- **Reach the private network.** The box cannot reach the LAN, the router or
+  other hosts. It reaches only its DNS resolver, the proxy and its declared
+  connections. A box on a LAN segment reaches that segment and nothing beyond.
+- **Fake its address.** The host drops packets from a box that carry another
+  source address. On a LAN segment, the bridge drops frames with a different
+  MAC or IP address.
+- **Touch other boxes' files or the host's.** Each box has its own range of
+  user IDs on the host. Root in the box is an unprivileged user on the host,
+  so a setuid file it creates does nothing outside the box, and it cannot open
+  files of other boxes or the host.
+- **Gain capabilities.** A box gets podman's default capabilities. A NixOS
+  container also gets `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE` and `CAP_NET_ADMIN`,
+  which only work inside the box's own namespaces. Evaluation fails for a pod
+  that asks for more.
+- **Use blocked system calls.** The filter blocks `io_uring`, `userfaultfd`,
+  `add_key`, `kcmp` and everything else podman blocks.
+- **Change secrets.** Each secret is read-only and only present in the box that
   declared it.
 
-Inside a NixOS container, a unit listed in `confine` sees only its own
-closure. An attacker in that unit cannot read the box's other files, such as
-the files of the box's other units.
+### Units in `confine`
 
-Such a unit also runs under bulkhead's hardening baseline. An attacker in it
-holds no capabilities and gains none through a setuid file. The attacker
-cannot open devices, write outside the paths its unit declares, or read
-`/home`. Kernel tunables, modules, logs, the clock, the hostname and the
-control groups stay out of reach. The unit sees only its own processes, opens
-only Unix, IPv4 and IPv6 sockets, and creates no namespaces. It cannot use
-realtime scheduling or map memory that is writable and executable at once.
-Its system calls are native calls from systemd's `@system-service` set,
-without the `@privileged` and `@resources` groups. A box can loosen one of
-these directives for one unit; the box check still fails a unit whose
-`systemd-analyze security` exposure exceeds 2.0.
+In a NixOS container, a unit listed in `confine` sees only its own files in
+the Nix store. An attacker in that unit cannot read the files of other units
+in the same box.
 
-## What stays open
+These units also start with a strict set of systemd sandbox settings. An
+attacker in one:
 
-The open points fall into three groups. The first group stays open under
-every container runtime, Docker, Kubernetes and Nomad included. The second
-group consists of trade-offs bulkhead makes on purpose, each one visible in
-a declaration or in this page. The third group holds gaps a box could close
-and does not yet.
+- has no capabilities and cannot gain any through setuid files,
+- cannot open devices, write outside the unit's own paths, or read `/home`,
+- cannot change kernel settings, load modules, read kernel logs, or set the
+  clock or hostname,
+- cannot touch control groups or create namespaces,
+- sees only the unit's own processes,
+- can open only Unix, IPv4 and IPv6 sockets,
+- cannot use realtime scheduling or memory that is writable and executable at
+  the same time,
+- can only make native system calls from systemd's `@system-service` set,
+  minus `@privileged` and `@resources`.
 
-Compared with services that run directly on the host, a box blocks the usual
-attack path. On a shared host, a compromised web application reads the shared
-database through localhost, scans the LAN, and opens the files of services
-under neighbouring user IDs.
+A service can loosen single settings for a unit. The box test still fails any
+unit that `systemd-analyze security` rates above 2.0.
 
-### Open under every container runtime
+## What remains possible
 
-**The shared kernel.** Every box runs on its host's kernel. The user
-namespace, the capability set and the system call filter shrink the kernel
-surface available to a box. A bug in the kernel code a box can still call
-gives the attacker the host, and with it every box. Two parts of that surface
-are larger than for an ordinary process:
+Compared with services running directly on a host, a box already stops the
+usual attack. Without boxes, a hacked web app reads the shared database over
+localhost, scans the LAN, and opens files of neighbouring services.
 
-- A NixOS container holds `CAP_SYS_ADMIN` and `CAP_NET_ADMIN` in its user
-  namespace. That opens mount, nf_tables and other namespace-scoped kernel
-  code to the box. Exploits for nf_tables (CVE-2024-1086, for one) run
-  through this path.
-- Every allowed system call is attack surface. The filter removes the calls
-  podman removes and no more.
+What remains falls into three groups: limits every container runtime has,
+trade-offs bulkhead makes on purpose, and gaps bulkhead has not closed yet.
 
-A VM per service, as microvm.nix runs it, closes this hole at the cost of a
-kernel and its memory per service.
+### Limits of every container runtime
 
-**Hardware.** Boxes share CPU cores, caches and memory. Side channels in the
-Spectre family read across that boundary; the kernel's mitigations apply, and
-a box adds none. A VM narrows this channel without closing it.
+These apply to Docker, Kubernetes and Nomad just the same.
 
-**Root on the host.** The host decrypts every secret and holds every box's
-files. Root on the host reads all of them.
+**The shared kernel.** All boxes run on the host's kernel. The user namespace,
+capabilities and system call filter cut down what a box can call. A bug in the
+rest still gives the attacker the host, and every box on it. Two parts are
+larger than for a normal process:
 
-**Inside one box.** The attacker owns the whole box: its application, its
-database, its data directory and its secrets. bulkhead separates services
-from each other and leaves the processes inside one service unseparated,
-except for units in `confine`.
+- A NixOS container holds `CAP_SYS_ADMIN` and `CAP_NET_ADMIN` inside its user
+  namespace. That exposes mount, nf_tables and other kernel code. Exploits such
+  as CVE-2024-1086 for nf_tables use exactly this.
+- Every allowed system call is attack surface. The filter blocks what podman
+  blocks and nothing more.
 
-### Trade-offs made on purpose
+A VM per service, as with microvm.nix, closes this hole. Each VM costs a kernel
+and its memory.
 
-- **The reverse proxy** serves every box. A flaw in the proxy reaches every
-  route it serves.
-- **The host's store.** A NixOS container reads the host's `/nix/store`. A
-  secret that ends up in the store, through a configuration file that inlines
-  it, is readable from every box on the host. Units in `confine` see only
-  their own closure.
-- **Edges.** A declared edge is a path the attacker can use. An edge to a
-  database or an admin API grants what that endpoint grants.
-- **`hostIds`.** A pod with `hostIds` runs without a user namespace, as the
-  declared host UID and GID. Its root holds that ID on the host, and every file
-  that ID owns is open to it. Evaluation fails for a pod whose `hostIds`
-  gives no `reason`, and a reviewer judges whether the reason holds.
-- **`lowPorts`.** A pod with `lowPorts` binds ports below 1024 in its own
-  network namespace; no other box gains that.
+**Hardware.** Boxes share CPU cores, caches and memory. Spectre-style side
+channels can read across boxes. The kernel's mitigations apply; bulkhead adds
+none. A VM makes this harder without ruling it out.
+
+**Root on the host.** The host decrypts every secret and stores every box's
+files. Root on the host can read all of it.
+
+**Inside one box.** The attacker owns the whole box: the app, its database,
+its data and its secrets. bulkhead separates services from each other. It does
+not separate processes inside one service, except units in `confine`.
+
+### Trade-offs
+
+- **The reverse proxy** serves every box. A bug in the proxy affects every
+  route.
+- **The Nix store.** A NixOS container can read the host's `/nix/store`. A
+  secret that ends up in the store, for example inlined into a config file,
+  is readable from every box on the host. Units in `confine` see only their
+  own part of the store.
+- **Declared connections.** Every entry in `reaches` is a path the attacker
+  can use. A connection to a database or an admin API gives whatever that
+  endpoint allows.
+- **`hostIds`.** A pod with `hostIds` runs without a user namespace, as a
+  fixed user and group on the host. Root in the pod has that ID on the host
+  and can open every file it owns. Evaluation requires a `reason`, and a
+  reviewer has to judge it.
+- **`lowPorts`.** A pod with `lowPorts` can bind ports below 1024 inside its
+  own network namespace. No other box can.
 
 ### Gaps
 
-**Resources.** The priority tiers set CPU and I/O weights and an OOM score.
-A box's size bounds its memory and its process count, so the kernel reclaims
-or kills inside a box that reaches its bound. The bound counts no swap: on a
-host with swap, a box swaps past it. Nothing checks that the sizes of a host's
-boxes fit its memory. A box can still fill the file system that holds its data
-directory and fill shared kernel tables such as conntrack, and either degrades
-every other box on the host.
+**Resources.** `tier` sets CPU and I/O weight and OOM priority. `size` caps
+memory and process count, so the kernel reclaims memory or kills processes
+inside a box that hits its cap. The cap does not count swap, so on a host with
+swap a box can swap past it. Nothing checks that the sizes of all boxes on a
+host fit into its memory. A box can still fill the disk that holds its data
+directory, or fill shared kernel tables such as conntrack, and slow down every
+other box on the host.
 
-No scheduler watches the hosts. The operator places each box by importing it
-on a host, and has to watch memory, disk and process counts per box, keep
-their logs, and move a box to another host when its host runs short.
+Nothing schedules boxes. You decide which host runs a box by importing it
+there. You also have to watch memory, disk and process counts per box, keep
+their logs, and move a box when its host runs short.
 
-**The internet.** A box whose service declares `internet = true` reaches
-every public address, and an attacker in it can download tools and send data
-out. bulkhead keeps no list of allowed destinations. A box without `internet`
-reaches no public address, but the host's resolver answers every name it asks
-for, so it can still send data out inside DNS queries. An edge to a box with
-`internet`, or to a proxy route that forwards outward, hands the attacker a
-relay.
+**The internet.** A box with `internet = true` reaches every public address.
+An attacker in it can download tools and send data out. bulkhead has no
+allow list for destinations. A box without `internet` reaches no public
+address, but the host's DNS resolver answers every query, so data can still
+leave inside DNS queries. A connection to a box with `internet`, or to a proxy
+route that forwards outside, works as a relay.
