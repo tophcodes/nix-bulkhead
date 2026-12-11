@@ -2,8 +2,9 @@
 
 bulkhead runs services on a fixed set of NixOS hosts. The flake decides at
 evaluation time which host runs which service, which service reaches which,
-and what each box may do. A host change ships as a NixOS deploy, and a VM test
-per box checks the isolation before the deploy.
+and what each box may do. A host change ships as a NixOS deploy, a change
+inside a box as a deploy of that box alone, and a VM test per box checks the
+isolation before either.
 
 The tools below also run services in containers. Each section names what the
 tool does that bulkhead does not, and the reverse.

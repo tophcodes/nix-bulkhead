@@ -61,8 +61,9 @@ flake.boxes.linkding = {
 };
 ```
 
-`box` is a plain NixOS module, evaluated inside the container with the host's
-package set. The full declaration also sets `box.credentialFiles`, which
+`box` is a plain NixOS module, evaluated as the container's own NixOS system,
+apart from the host, with the package set `bulkhead.boxSystem` sets for the
+fleet. The full declaration also sets `box.credentialFiles`, which
 writes the password into an environment file for linkding. Past that option,
 the declaration adds no vocabulary on top of NixOS or podman, so upstream
 examples apply without translation. A host runs the service by importing
@@ -160,6 +161,53 @@ Two adapters translate those options for common tools:
 `bulkhead-agenix-rekey` decrypts their secrets with agenix.
 [docs/adapters.md](docs/adapters.md) describes both.
 
+## Deploying boxes
+
+A host's system holds no box. Each NixOS box starts from its own profile,
+`/nix/var/nix/profiles/per-container/<machine>/system`, so a change inside one
+box deploys that box alone and leaves the host's system as it was.
+`flake.boxSystems.<host>.<service>` holds the system of each NixOS box a host
+in `flake.nixosConfigurations` imports.
+
+`bulkhead.boxSystem` sets what the boxes are evaluated with: `nixpkgs`,
+`overlays`, `config`, `timeZone` and `system`, for the fleet and, under
+`hosts.<host>`, for one host. A host whose own nixpkgs or time zone differs
+fails its evaluation. A box that needs another nixpkgs, overlays or nixpkgs
+configuration sets `boxSystem` in its declaration.
+
+Host and box agree on a contract, a hash over what both derive from the box's
+declaration: its placement, ports, edges, credentials and data directory. The
+host refuses to start a box system built for another contract, and a box
+deploy for another contract fails. A change to `reaches` or `ports` therefore
+needs a host deploy before the box deploy. A box without a profile is skipped
+at boot and starts with its first deploy; a host removes the profiles of boxes
+it no longer runs.
+
+With deploy-rs, `config.bulkhead.lib.deployRsProfiles` returns a profile
+`box-<service>` per box of a host and their order after the host's system
+profile:
+
+```nix
+flake.deploy.nodes.alpha = let
+  boxes = config.bulkhead.lib.deployRsProfiles {
+    host = "alpha";
+    deployRs = inputs.deploy-rs.lib.x86_64-linux;
+  };
+in {
+  hostname = "alpha";
+  profiles = {system = { /* ... */ };} // boxes.profiles;
+  profilesOrder = ["system"] ++ boxes.order;
+};
+```
+
+`deploy .#alpha.box-linkding` evaluates, builds and activates linkding alone.
+The activation switches the running box inside its container, so only the
+units whose configuration changed restart. `deploy .#alpha` deploys the host
+and then each box. The adapter relies on deploy-rs' `autoRollback` to set a
+box's profile back when its activation fails.
+
+Pods keep their images in the host's system and deploy with it.
+
 ## Checks
 
 Every box gets a NixOS VM test, `checks.<system>.box-<service>`. It boots the
@@ -243,8 +291,9 @@ capability set and the system call filter. A host module that changes a box's
 container or the unit that loads the fence fails evaluation. This repository
 probes these parts once, in `checks.<system>.fence` (`just fence`), on fixture
 boxes that cover every variant of a box declaration. It also checks its
-fixtures one by one (`just box box-check-b`) and evaluates a host that runs
-all of them (`just test`).
+fixtures one by one (`just box box-check-b`), evaluates a host that runs
+all of them and their box systems (`just test`), and deploys a box into its
+profile the way the deploy-rs adapter does (`checks.<system>.deploy`).
 
 ## License
 
