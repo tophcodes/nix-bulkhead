@@ -42,4 +42,3 @@
 ## Workflow follow-up
 
 - In the infra flake: set `bulkhead.boxSystem` to the values the hosts use today, merge the adapter's profiles into `flake.deploy`, and deploy one host with `deploy .#<host>` before the others.
-- Archive `box-sizes` before this change; both modify "Fleet facts reach the runtime through options".

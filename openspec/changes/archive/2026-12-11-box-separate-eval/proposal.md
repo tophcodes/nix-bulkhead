@@ -73,5 +73,5 @@ change can move them onto the same mechanism.
   from the adapter, and moves its overlays and time zone into the bulkhead
   options.
 - The in-flight change `box-sizes` also modifies the requirement "Fleet facts
-  reach the runtime through options"; this change's delta builds on the
-  version `box-sizes` leaves, so `box-sizes` archives first.
+  reach the runtime through options"; its delta carries `bulkhead.boxSystem`
+  from this change.
