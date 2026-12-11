@@ -93,6 +93,23 @@ in {
     # host module (`nixos`) would add it.
     failedWith = module: failed (self.nixosConfigurations.example.extendModules {modules = [module];}).config;
     machineB = (config.bulkhead.lib.placementOf "box-check-b").machine;
+    # A test host with a credential file named by a string with a store
+    # context, as `inputs.self + "/secrets/x.age"` gives it.
+    contextual =
+      (inputs.nixpkgs.lib.nixosSystem {
+        modules = [
+          "${inputs.nixpkgs}/nixos/modules/virtualisation/qemu-vm.nix"
+          (config.bulkhead.lib.checkHost [])
+          {
+            nixpkgs.hostPlatform = "x86_64-linux";
+            system.stateVersion = "26.05";
+            bulkhead.secrets.box-check-contextual = {
+              file = "${self}/flake.nix";
+              generator = null;
+            };
+          }
+        ];
+      }).config;
     # box-check-a with a nixpkgs configuration of its own, on the example host.
     optedOut = (config.bulkhead.lib.mkBoxedService (config.flake.boxes.box-check-a
       // {
@@ -186,6 +203,7 @@ in {
       via = "lan";
       service = "box-check-a";
     }) "lan";
+    assert expect "a box check of a credential file with a store context" (lib.isString contextual.age.secrets.box-check-contextual.file.drvPath) true;
     assert expect "a host in another time zone than its boxes" (failedWith {time.timeZone = "Europe/Berlin";}) [
       "host 'example' runs in time zone Europe/Berlin, and bulkhead.boxSystem puts its boxes in UTC; set bulkhead.boxSystem.hosts.example.timeZone"
     ];

@@ -98,6 +98,11 @@ in {
       identity = ./test-only-age-identity.txt;
       secrets = config.bulkhead.secrets;
       tests = lib.concatMapAttrs (_: b: b.testCredentials) config.bulkhead.boxes;
+      # A credential file as an attribute name. A file given as a string with
+      # a store context, such as `inputs.self + "/secrets/x.age"`, cannot name
+      # an attribute; the name only groups the secrets of one file, and the
+      # check never reads the file.
+      fileKey = file: builtins.unsafeDiscardStringContext (toString file);
 
       # The command that prints the value of secret `n`'s generator.
       generate = n: let
@@ -138,7 +143,7 @@ in {
         pkgs.runCommand "box-credential-${lib.head names}.age" {nativeBuildInputs = [pkgs.age];} ''
           ( ${command} ) | age -r "$(age-keygen -y ${identity})" -o "$out"
         '')
-      (lib.groupBy (n: toString secrets.${n}.file) (lib.attrNames secrets));
+      (lib.groupBy (n: fileKey secrets.${n}.file) (lib.attrNames secrets));
     in {
       imports =
         [
@@ -178,7 +183,7 @@ in {
 
       # agenix decrypts each credential with the test identity, before any
       # box starts, with the owner and mode the adapter sets.
-      age.secrets = lib.mapAttrs (_: s: {file = encrypted.${toString s.file};}) secrets;
+      age.secrets = lib.mapAttrs (_: s: {file = encrypted.${fileKey s.file};}) secrets;
       age.identityPaths = ["${identity}"];
 
       systemd.tmpfiles.rules =
