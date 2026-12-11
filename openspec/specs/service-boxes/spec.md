@@ -272,7 +272,7 @@ Every unit a NixOS container lists in `confine` SHALL run under systemd confinem
 - **THEN** it sees no file of the box outside its own closure and mounts
 
 ### Requirement: Boxes run in three priority tiers
-Each box SHALL run in the slice of its declared `tier`: `critical` (CPU and I/O weight 1000, killed last), `normal` (weight 100, the default) or `bulk` (weight 10, killed first). The tier SHALL apply to the whole box. A worker that needs another tier than its application SHALL run in a separate box.
+Each box SHALL run below the slice of its declared `tier`: `critical` (CPU and I/O weight 1000, killed last), `normal` (weight 100, the default) or `bulk` (weight 10, killed first). The tier SHALL apply to the whole box. A worker that needs another tier than its application SHALL run in a separate box.
 
 #### Scenario: A transcoder competes with the proxy
 - **WHEN** a `bulk` box and a `critical` box both want all CPU
@@ -300,14 +300,14 @@ A host that imports `bulkhead-agenix-rekey` SHALL decrypt every entry of `bulkhe
 - **THEN** agenix decrypts `box-<service>-token` owned by the host ID the pod's UID 1000 maps to, with mode 0400
 
 ### Requirement: Every box is checked for isolation
-Every box listed in `bulkhead.checks.boxes`, by default every service with runtime `box`, SHALL have a NixOS VM test `checks.<system>.box-<service>` that runs the box beside the boxes it reaches, and fails when a part the box brings itself breaks a requirement of this specification: a unit or container fails to start, a file in the box's layer or data has an owner outside the box's IDs, a process of a box without a user namespace runs under another host ID, a confined unit runs outside its sandbox or scores above the exposure threshold, a declared port does not answer the proxy, a declared edge does not connect, or a declared LAN port does not answer a device on its segment. With `bulkhead.checks.proxy` set, the test SHALL also run a box without edges. The test host SHALL import the modules in `bulkhead.checks.hostModules`, which declare the importing flake's own options a box's host module sets. A flake that sets `bulkhead.checks.enable = false` SHALL get neither the checks nor the box without edges.
+Every box listed in `bulkhead.checks.boxes`, by default every service with runtime `box`, SHALL have a NixOS VM test `checks.<system>.box-<service>` that runs the box beside the boxes it reaches and a box without edges, and fails when one of the isolation requirements of this specification does not hold. The test host SHALL import the modules in `bulkhead.checks.hostModules`, which declare the importing flake's own options a box's host module sets. A flake that sets `bulkhead.checks.enable = false` SHALL get neither the checks nor the box without edges.
 
 #### Scenario: A box gains a foreign file owner
 - **WHEN** a file in a box is owned by a host ID outside the box's range
 - **THEN** `checks.x86_64-linux.box-<service>` fails
 
-#### Scenario: A declared edge does not connect
-- **WHEN** a box declares an edge to a port its target does not listen on
+#### Scenario: A box runs without its bounds
+- **WHEN** the memory or process limit of a running box differs from what its size grants on the test host
 - **THEN** `checks.x86_64-linux.box-<service>` fails
 
 #### Scenario: The proxy is checked
@@ -317,10 +317,6 @@ Every box listed in `bulkhead.checks.boxes`, by default every service with runti
 #### Scenario: All boxes are checked
 - **WHEN** an operator runs `nix flake check`
 - **THEN** Nix builds every `box-*` check
-
-#### Scenario: A flake checks without the proxy
-- **WHEN** an importing flake leaves `bulkhead.checks.proxy` unset
-- **THEN** it has no `box-check-stranger` in `flake.services` or `flake.modules.nixos`
 
 #### Scenario: A flake turns the checks off
 - **WHEN** an importing flake sets `bulkhead.checks.enable = false`
@@ -445,3 +441,30 @@ Every unit a NixOS container lists in `confine` SHALL run with bulkhead's harden
 #### Scenario: A confined unit without a module's sandbox
 - **WHEN** a box confines a unit whose NixOS module sets none of the baseline's directives
 - **THEN** the unit's `systemd-analyze security` exposure stays at or below the box check's threshold
+
+### Requirement: A box runs under the bounds of its size
+Each box SHALL run in its own slice below its tier's slice, bounded by the memory limit and the process limit its host defines for the box's declared `size` in `bulkhead.sizes`. The bounds SHALL apply to the box as a whole: every unit of a NixOS container and every container of a pod count against the same bound. A service that declares no `size` SHALL get `md`.
+
+#### Scenario: A box exceeds its memory bound
+- **WHEN** a box of size `md` on a host whose `md` grants 2 GiB allocates past 2 GiB
+- **THEN** the kernel reclaims or kills inside that box, and processes of other boxes keep running
+
+#### Scenario: A pod starts processes
+- **WHEN** the containers of a pod whose size grants 1024 processes start 1024 processes between them
+- **THEN** the next fork in any container of that pod fails, and other boxes on the host fork as before
+
+#### Scenario: A host raises a size
+- **WHEN** a host sets `bulkhead.sizes.md.memory` to 4 GiB
+- **THEN** every `md` box on that host runs under 4 GiB, and `md` boxes on other hosts keep their own host's bound
+
+### Requirement: A box names a size its host defines
+A host's evaluation SHALL fail when it imports a box whose `size` its `bulkhead.sizes` does not define, naming the box, the size and the host. bulkhead SHALL define `sm`, `md`, `lg` and `xl` by default, and a host SHALL be able to override each and add its own sizes.
+
+#### Scenario: A box names an unknown size
+- **WHEN** `notes` declares `size = "huge"` and the host `alpha`, whose `bulkhead.sizes` has no `huge`, imports it
+- **THEN** the evaluation of `alpha` fails naming `notes`, `huge` and `alpha`
+
+#### Scenario: A host adds a size
+- **WHEN** a host defines `bulkhead.sizes.gpu` and imports a box that declares `size = "gpu"`
+- **THEN** the box runs under the bounds of `gpu`
+
