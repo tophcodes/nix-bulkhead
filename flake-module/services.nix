@@ -97,6 +97,17 @@ in {
           '';
         };
 
+        size = mkOption {
+          type = types.str;
+          default = "md";
+          example = "lg";
+          description = ''
+            Size of the service's box, a name in its host's `bulkhead.sizes`,
+            which bounds the memory and the processes of the whole box. A
+            host that does not define the size fails evaluation.
+          '';
+        };
+
         internet = mkOption {
           type = types.bool;
           default = false;

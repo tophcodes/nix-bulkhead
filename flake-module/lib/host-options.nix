@@ -56,6 +56,44 @@
         '';
       };
 
+      options.bulkhead.sizes = lib.mkOption {
+        description = ''
+          What each box size grants on this host, by the name a service
+          declares in `size`. `memory` takes systemd's `MemoryMax=` syntax
+          and `tasks` its `TasksMax=` syntax, both passed through unchanged,
+          so `"infinity"` turns a bound off. bulkhead defines `sm`, `md`,
+          `lg` and `xl`; a host overrides a field of one or adds sizes.
+        '';
+        example = lib.literalExpression ''{ md.memory = "4G"; gpu = { memory = "16G"; tasks = 4096; }; }'';
+        type = lib.types.attrsOf (lib.types.submodule {
+          options = {
+            memory = lib.mkOption {type = lib.types.either lib.types.str lib.types.ints.unsigned;};
+            tasks = lib.mkOption {type = lib.types.either lib.types.str lib.types.ints.unsigned;};
+          };
+        });
+      };
+
+      # Defaults per field, so a host that sets one field of a size keeps
+      # the other sizes and the other field.
+      config.bulkhead.sizes = lib.mapAttrs (_: lib.mapAttrs (_: lib.mkDefault)) {
+        sm = {
+          memory = "512M";
+          tasks = 512;
+        };
+        md = {
+          memory = "2G";
+          tasks = 2048;
+        };
+        lg = {
+          memory = "8G";
+          tasks = 8192;
+        };
+        xl = {
+          memory = "32G";
+          tasks = 32768;
+        };
+      };
+
       options.bulkhead.routes = lib.mkOption {
         default = {};
         description = ''

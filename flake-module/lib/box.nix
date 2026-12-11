@@ -34,7 +34,7 @@ in {
       inherit (lib'.fenceOf name) segments;
       # The entry of `bulkhead.secrets` that holds credential `id`.
       secret = id: "box-${name}-${id}";
-      slice = "box-${declared.tier}.slice";
+      slice = lib'.sliceOf name;
       ofKind = lib'.edgesOfKind name;
       lanEdges = ofKind ["lan"];
       localEdges = ofKind ["proxy"];
@@ -115,6 +115,10 @@ in {
           segments
           ++ [
             {
+              assertion = config.bulkhead.sizes ? ${declared.size};
+              message = "box '${name}' declares size '${declared.size}', which host '${config.networking.hostName}' does not define in bulkhead.sizes";
+            }
+            {
               # `hosts` decides whether an edge crosses hosts; importing the
               # module decides where the box runs. The test host of the box
               # checks runs boxes of every host.
@@ -139,6 +143,18 @@ in {
               message = "box '${name}' takes connections at a `lan` address and routes the house network through a segment, which sends the replies past its host";
             }
           ];
+
+        # The bounds of the box's size, on a slice that holds every unit of
+        # a NixOS box and every container of a pod. An unknown size fails
+        # the assertion above instead.
+        systemd.slices = lib.mkIf (config.bulkhead.sizes ? ${declared.size}) {
+          ${lib.removeSuffix ".slice" slice}.sliceConfig = let
+            size = config.bulkhead.sizes.${declared.size};
+          in {
+            MemoryMax = size.memory;
+            TasksMax = size.tasks;
+          };
+        };
 
         # The unit that builds the box's network starts after its firewall,
         # and after the bridge of each LAN segment it joins.
@@ -209,6 +225,11 @@ in {
         proxyEdges);
       };
     };
+
+    # The slice of box `name`, directly below its tier's slice. systemd reads
+    # each dash in a slice name as a level of the hierarchy, so the machine
+    # name keeps its dashes escaped.
+    sliceOf = name: "box-${config.flake.services.${name}.tier}-${lib.replaceStrings ["-"] ["\\x2d"] (lib'.placementOf name).machine}.slice";
 
     # The service declaration in a box wrapper's arguments: every argument
     # `mk` does not take itself.

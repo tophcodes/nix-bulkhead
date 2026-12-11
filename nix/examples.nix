@@ -86,6 +86,20 @@ in {
     lanRouted = self.nixosConfigurations.example.extendModules {
       modules = [self.modules.nixos.box-check-lan-routed];
     };
+    huge = self.nixosConfigurations.example.extendModules {
+      modules = [self.modules.nixos.box-check-huge];
+    };
+    # The example host with box-check-huge and a size `huge` of its own.
+    hugeDefined = huge.extendModules {
+      modules = [
+        {
+          bulkhead.sizes.huge = {
+            memory = "64G";
+            tasks = "infinity";
+          };
+        }
+      ];
+    };
     elsewhere = self.nixosConfigurations.example.extendModules {
       modules = [{networking.hostName = lib.mkForce "elsewhere";}];
     };
@@ -165,6 +179,40 @@ in {
       "box 'box-check-lan-routed' takes connections at a `lan` address and routes the house network through a segment, which sends the replies past its host"
       (failed lanRouted.config))
     true;
+    assert expect "a service without a size" config.flake.services.box-check-b.size "md";
+    assert expect "a host that raises `md`'s memory" (failedWith {bulkhead.sizes.md.memory = "4G";}) [];
+    assert expect "the sizes of a host that raises `md`'s memory" (self.nixosConfigurations.example.extendModules {modules = [{bulkhead.sizes.md.memory = "4G";}];}).config.bulkhead.sizes {
+      sm = {
+        memory = "512M";
+        tasks = 512;
+      };
+      md = {
+        memory = "4G";
+        tasks = 2048;
+      };
+      lg = {
+        memory = "8G";
+        tasks = 8192;
+      };
+      xl = {
+        memory = "32G";
+        tasks = 32768;
+      };
+    };
+    assert expect "the slice of a box with dashes in its machine name" host.systemd.slices."box-normal-box\\x2dcheck\\x2db".sliceConfig {
+      MemoryMax = "2G";
+      TasksMax = 2048;
+    };
+    assert expect "the slice of box-check-b's container" host.systemd.services."container@${machineB}".serviceConfig.Slice "box-normal-box\\x2dcheck\\x2db.slice";
+    assert expect "the cgroup parent of the pod's container" (lib.elem "--cgroup-parent=box-normal-box\\x2dcheck\\x2dpo.slice" host.virtualisation.oci-containers.containers.box-box-check-pod-web.extraOptions) true;
+    assert expect "a box with a size its host does not define" (failed huge.config) [
+      "box 'box-check-huge' declares size 'huge', which host 'example' does not define in bulkhead.sizes"
+    ];
+    assert expect "a box with a size its host adds" (failed hugeDefined.config) [];
+    assert expect "the slice of a box with a size its host adds" hugeDefined.config.systemd.slices."box-normal-box\\x2dcheck\\x2dhu".sliceConfig {
+      MemoryMax = "64G";
+      TasksMax = "infinity";
+    };
     assert expect "an edge to a native service" (config.bulkhead.lib.edgeKind "box-check-b" {
       via = "direct";
       service = "domain-check";

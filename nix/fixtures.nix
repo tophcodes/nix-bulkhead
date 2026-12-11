@@ -5,8 +5,8 @@
 #   credential with a test value, a test module, a test script and a unit
 #   that needs the network during boot;
 # - a pod with data, an edge through the proxy, a credential, a segment, a
-#   port below 1024, a host directory, a device and a test script that runs
-#   in one of its containers;
+#   port below 1024, a host directory, a device, a second container that
+#   shares its slice and a test script that runs in one of its containers;
 # - a pod without a user namespace, with data, a credential and a test
 #   container.
 #
@@ -169,6 +169,9 @@ in {
       };
     };
 
+  # A size the example host does not define, which its evaluation refuses.
+  flake.boxes.box-check-huge = fixture {name = "box-check-huge";} // {size = "huge";};
+
   flake.pods = {
     # busybox httpd on port 80 as a user other than root, which binds there
     # with `lowPorts` only.
@@ -200,6 +203,10 @@ in {
             "/srv/box-check-share:/share"
           ];
           extraOptions = ["--device=/dev/box-check-device"];
+        };
+        idle = {
+          imageStream = image pkgs "box-check-pod-idle" ["sleep" "infinity"];
+          user = "1000:1000";
         };
       };
       test.script = ''

@@ -20,7 +20,8 @@ if host_ids:
     with subtest("every process of the box runs as its host user"):
         for c in me["containers"]:
             cgroup = host.succeed(f"podman inspect -f '{{{{.State.CgroupPath}}}}' {c}").strip()
-            for pid in host.succeed(f"cat /sys/fs/cgroup{cgroup}/cgroup.procs").split():
+            # The box's slice escapes the dashes of its machine name.
+            for pid in host.succeed(f"cat {shlex.quote(f'/sys/fs/cgroup{cgroup}/cgroup.procs')}").split():
                 status = host.succeed(f"cat /proc/{pid}/status")
                 uids = set(found(r"^Uid:\s*(.+)$", status).split())
                 gids = set(found(r"^Gid:\s*(.+)$", status).split())
