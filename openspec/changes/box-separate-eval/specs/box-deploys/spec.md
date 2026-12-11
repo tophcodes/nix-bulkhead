@@ -36,7 +36,7 @@ Every NixOS box SHALL have a contract: a hash over what both the host's module a
 - **THEN** the contract changes
 
 ### Requirement: A box activates only against its host's contract
-Activating a box's system SHALL fail, before the profile changes, when its contract differs from the one its host publishes, and SHALL name the box and tell the operator to deploy the host first. A container SHALL refuse to start a system whose contract differs from its host's, and SHALL name the box and both contracts in the unit's log.
+Activating a box's system SHALL fail without touching the running box when its contract differs from the one its host publishes, and SHALL name the box and tell the operator to deploy the host first. A deploy tool that set the profile before the activation SHALL set it back. A container SHALL refuse to start a system whose contract differs from its host's, and SHALL name the box and both contracts in the unit's log.
 
 #### Scenario: A box deploy without the host
 - **WHEN** an operator adds an edge to a box and deploys only the box

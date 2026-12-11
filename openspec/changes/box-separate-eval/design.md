@@ -70,10 +70,8 @@ host. The host list comes from `flake.nixosConfigurations`; a host's boxes
 come from the names of its `bulkhead.boxes` filtered by `kind == "nixos"`.
 
 Reading those names evaluates the host's module system up to that one
-option, which does not force any container's nested evaluation now that the
-host holds none. The first task measures it; if it costs more than a second
-per host, the fallback is to read placement from the service's `hosts`, which
-would change "Placement follows inclusion" and needs its own decision.
+option and forces no container's nested evaluation. On the example host it
+takes 0.55 s, against 9.35 s for the host's whole system before this change.
 
 ### Package set and time zone come from `bulkhead.boxSystem`
 
@@ -99,12 +97,13 @@ Without an opt-out a box shares the host's paths for glibc, systemd and the
 rest of its base system. An opted-out box brings its own, a few hundred MB per
 distinct nixpkgs, and misses a fleet-wide lock update until its own pin moves.
 
-### Host-specific runtime facts reach the box through a bound file
+### Host-specific runtime facts reach the box as a credential
 
-The host writes `/run/bulkhead/<machine>/host` with the facts the box reads
-at runtime, today the host's LAN address, and binds it read-only into the box.
-`box-network` reads the LAN route from it. The box system then depends on no
-host option outside `bulkhead.boxSystem`.
+nspawn hands the box the host's LAN address as the system credential
+`bulkhead.host-lan` (`--set-credential`), and `box-network` imports it with
+`ImportCredential=`, which tolerates its absence on a host without a LAN
+address. The box system then depends on no host option outside
+`bulkhead.boxSystem`.
 
 Alternative: add the LAN address to `bulkhead.boxSystem.hosts.<host>`. It
 duplicates `bulkhead.addresses.lan` and needs a second consistency assertion.
@@ -126,8 +125,8 @@ The host writes it to `/etc/bulkhead/boxes/<service>/contract` next to
 ### Two checks guard the contract
 
 - The box profile's activation compares its own contract with the host's file
-  before it sets the profile, and fails otherwise. deploy-rs then reports the
-  failure and leaves the profile.
+  and fails before it touches the box. deploy-rs sets the profile ahead of
+  the activation; with `autoRollback` it sets the profile back.
 - `container@<machine>`'s `preStart` compares the host's file with
   `per-container/<machine>/system/bulkhead-contract` and fails the start
   otherwise.
@@ -157,7 +156,7 @@ machine name from the old `machine` file. It touches nothing else.
 
 ### The deploy-rs adapter
 
-`flake.lib.bulkhead.deployRsProfiles { host; deployRs; }` returns
+`config.bulkhead.lib.deployRsProfiles { host; deployRs; }` returns
 `{ profiles; order; }`: one profile `box-<service>` per box, using
 `deployRs.lib.activate.custom`, and the profile names in a stable order. The
 fleet merges `profiles` into its node and appends `order` after `"system"`
@@ -197,9 +196,8 @@ check.
 Rollback: deploy the previous host generation. Its `.conf` names store paths
 again and the profiles are ignored; removing them is optional.
 
-## Open Questions
+## Measurements
 
-- Cost of reading a host's box names without the nested evaluation (task 1).
-- Whether nspawn accepts the read-only bind of `/run/bulkhead/<machine>/host`
-  with `--private-users-ownership=chown`, or the file needs to sit inside the
-  box's root.
+On the example host, with five NixOS boxes and two pods: the host's system
+evaluates in 3.3 s, down from 9.4 s; one box's system evaluates in 3.1 s,
+including its own package set.
