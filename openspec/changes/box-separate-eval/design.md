@@ -87,6 +87,18 @@ A host asserts that its `pkgs.path` equals the nixpkgs and its
 Overlays are functions and cannot be compared; the option's description states
 that the boxes take overlays from bulkhead alone.
 
+A box opts out with its own `boxSystem` field in its declaration, which
+overrides `nixpkgs`, `overlays` or `config` for that box on every host. Each
+field it sets replaces the resolved value; a box that runs the fleet's
+overlays plus one of its own lists both in the field. The host assertions compare the host
+with the fleet and host values only, so an opted-out box never fails them.
+`timeZone` and `system` stay out of the box's field: the time zone follows the
+host it runs on, and the platform is the host's.
+
+Without an opt-out a box shares the host's paths for glibc, systemd and the
+rest of its base system. An opted-out box brings its own, a few hundred MB per
+distinct nixpkgs, and misses a fleet-wide lock update until its own pin moves.
+
 ### Host-specific runtime facts reach the box through a bound file
 
 The host writes `/run/bulkhead/<machine>/host` with the facts the box reads

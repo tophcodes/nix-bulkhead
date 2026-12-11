@@ -8,6 +8,7 @@
 
 - [ ] 2.1 Add `bulkhead.boxSystem` (`nixpkgs`, `overlays`, `config`, `timeZone`, `system`) and `bulkhead.boxSystem.hosts.<host>` overrides to `flake-module/settings.nix`, with a resolver `boxSystemFor host`, and verify with `nix eval` that a host override of `system` leaves the other fields at their fleet values
 - [ ] 2.2 Add the host assertions on `pkgs.path` and `time.timeZone` against `boxSystemFor`, and verify a fixture host with a different time zone fails evaluation naming host and both values
+- [ ] 2.3 Add the service field `boxSystem` (`nixpkgs`, `overlays`, `config`) that overrides the resolved values for one box, and verify a fixture box with its own nixpkgs evaluates with it while its host's assertions pass
 
 ## 3. Separate box system
 
