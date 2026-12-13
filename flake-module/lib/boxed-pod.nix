@@ -241,6 +241,7 @@ in {
 
         bulkhead.boxes.${name} = {
           containers = map (c: "${unit}-${c}") (lib.attrNames specs);
+          images = lib.mapAttrs' (c: spec: lib.nameValuePair "${unit}-${c}" (source spec)) specs;
           mounts = hostMounts;
           devices = lib.unique (lib.concatMap (spec:
             map (o: lib.head (lib.splitString ":" (lib.removePrefix "--device=" o)))

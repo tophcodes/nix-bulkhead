@@ -217,6 +217,13 @@
               type = lib.types.listOf lib.types.str;
               default = [];
             };
+            # The image a pod's container loads, by container name: the
+            # image archive of `imageFile`, or the `imageStream` script that
+            # writes one. For tools that inventory what a pod runs.
+            images = lib.mkOption {
+              type = lib.types.attrsOf lib.types.path;
+              default = {};
+            };
             # The host directories a pod's containers bind outside its data,
             # such as a NAS's shares, which the test host of the box checks
             # creates empty.
