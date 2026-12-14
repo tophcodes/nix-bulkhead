@@ -344,6 +344,10 @@ in {
               then system
               else "/nix/var/nix/profiles/system";
           };
+
+        # A box's first deploy sets its profile with nix-env, which creates
+        # no parent directory.
+        systemd.tmpfiles.rules = lib.optional (!config.bulkhead.testHost) "d /nix/var/nix/profiles/per-container/${placement.machine} 0755 root root -";
       };
     };
 

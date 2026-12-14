@@ -69,8 +69,11 @@ in {
         profile = "/nix/var/nix/profiles/per-container/${machine}/system"
 
         def deploy(path):
-            # deploy-rs sets the profile, then runs the activation in it.
-            host.succeed(f"mkdir -p $(dirname {profile}) && ln -sfn {path} {profile}")
+            # deploy-rs sets the profile with nix-env, which creates no
+            # parent directory, then runs the activation in it. nix-env
+            # fails on the test host's read-only store; ln, like nix-env,
+            # fails when the directory is missing.
+            host.succeed(f"ln -sfn {path} {profile}")
             return host.execute(f"PROFILE={profile} {profile}/deploy-rs-activate 2>&1")
 
         def in_box(cmd):
