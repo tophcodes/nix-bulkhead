@@ -2,11 +2,12 @@
 # behaviour for
 #
 # - a NixOS box with data, an edge, a LAN segment, a confined unit, a
-#   credential with a test value, a test module, a test script and a unit
-#   that needs the network during boot;
+#   credential with a test value, a test module, a test script, a unit
+#   that needs the network during boot and migrations before a unit;
 # - a pod with data, an edge through the proxy, a credential, a segment, a
 #   port below 1024, a host directory, a device, a second container that
-#   shares its slice and a test script that runs in one of its containers;
+#   shares its slice, migrations before and after a container and a test
+#   script that runs in one of its containers;
 # - a pod without a user namespace, with data, a credential and a test
 #   container.
 #
@@ -105,10 +106,33 @@ in {
           test = "box-check-token";
         };
         test.box.environment.etc."box-check-test".text = "";
+        # A due migration before nginx and one whose check skips it.
+        migrations = _: {
+          seed = {
+            check = "[ ! -e /var/lib/seeded ]";
+            before = ["nginx"];
+            script = "echo seeded > /var/lib/seeded";
+          };
+          skipped = {
+            check = "exit 1";
+            before = ["nginx"];
+            script = "echo ran > /var/lib/skipped";
+          };
+        };
         test.script = ''
           page = as_proxy(f"curl -fsS http://{box.address}:{box.ports['http']}/")
           assert page == "box-check-b", page
           assert box.connects(boxes["box-check-a"], "http")
+          with subtest("migrations run before their units"):
+              seeded = int(box.succeed("systemctl show -P ActiveEnterTimestampMonotonic migrate-seed.service"))
+              started = int(box.succeed("systemctl show -P ExecMainStartTimestampMonotonic nginx.service"))
+              assert 0 < seeded < started, (seeded, started)
+              box.succeed("test -e /var/lib/seeded")
+              box.fail("test -e /var/lib/skipped")
+              # A restart of nginx runs the check of `seed` again, which
+              # finds its marker.
+              box.succeed("systemctl restart nginx.service")
+              box.wait_until_succeeds("journalctl -u migrate-seed.service | grep -c 'is not due' | grep -qx 1")
         '';
         # network-at-boot connects to box-check-a once, without retry.
         nixos.systemd.services."container@box-check-b".after = ["container@box-check-a.service"];
@@ -209,13 +233,71 @@ in {
           user = "1000:1000";
         };
       };
+      # A due migration before `web`, one whose check skips it, and one
+      # after `web` that reaches it.
+      migrations = {pkgs, ...}: let
+        step = name: script: {
+          imageStream = image pkgs "box-check-pod-${name}" ["sh" "-c" script];
+          volumes = ["/var/lib/box-check-pod:/data"];
+        };
+      in {
+        seed = {
+          check = ''[ ! -e "$1/seeded" ]'';
+          before = ["web"];
+          container = step "seed" "echo seeded > /data/seeded";
+        };
+        skipped = {
+          check = "exit 1";
+          before = ["web"];
+          container = step "skipped" "echo ran > /data/skipped";
+        };
+        served = {
+          check = "exit 0";
+          after = ["web"];
+          container = step "served" "wget -qO /data/served http://127.0.0.1/";
+        };
+      };
       test.script = ''
         page = box.succeed("wget -qO- http://127.0.0.1/", container="web").strip()
         assert page == "box-check-pod", page
+        with subtest("migrations run around their containers"):
+            seed = "box-box-check-pod-migrate-seed.service"
+            web = "podman-box-box-check-pod-web.service"
+            host.wait_for_unit("box-box-check-pod-migrate-served.service")
+            seeded = int(host.succeed(f"systemctl show -P ActiveEnterTimestampMonotonic {seed}"))
+            started = int(host.succeed(f"systemctl show -P ExecMainStartTimestampMonotonic {web}"))
+            assert 0 < seeded < started, (seeded, started)
+            box.succeed("test -e /data/seeded", container="web")
+            box.fail("test -e /data/skipped", container="web")
+            served = box.succeed("cat /data/served", container="web").strip()
+            assert served == "box-check-pod", served
+            # A restart of `web` runs the check of `seed` again, which finds
+            # its marker.
+            host.succeed(f"systemctl restart {web}")
+            host.wait_until_succeeds(f"journalctl -u {seed} | grep -c 'is not due' | grep -qx 1")
         # agenix decrypted the credential owned by the container's user.
         owner = box.succeed("stat -c '%u %a' /run/secrets/token", container="web").strip()
         assert owner == "1000 400", owner
       '';
+    };
+
+    # A migration that widens its confinement and names a container the pod
+    # does not run, which the example host's evaluation refuses.
+    box-check-migration-refused = {
+      ports.http = 8080;
+      containers = {pkgs, ...}: {
+        web.imageStream = image pkgs "box-check-migration-refused" (httpd 8080);
+      };
+      migrations = {pkgs, ...}: {
+        wide = {
+          check = "exit 1";
+          before = ["missing"];
+          container = {
+            imageStream = image pkgs "box-check-migration-refused-wide" ["true"];
+            extraOptions = ["--network=host"];
+          };
+        };
+      };
     };
 
     # Runs as its own host user and group, without a user namespace.

@@ -269,6 +269,41 @@ in {
       then placement.uidBase + c.uid
       else hostIds.uid;
 
+    # Shell lines that run the check of migration `migration` of box `box`
+    # with `data` as its argument, behind `prefix` (such as a setpriv call),
+    # and end the calling script with status 0 when the check skips the
+    # migration. bash runs the check without `set -e`, so a command that
+    # fails in its middle cannot end it with the skip status 1.
+    migrationCheck = pkgs: {
+      box,
+      migration,
+      check,
+      data,
+      prefix ? [],
+    }: let
+      script = pkgs.writeScript "box-${box}-migrate-${migration}-check" ''
+        #!${pkgs.bash}/bin/bash
+        ${check}
+      '';
+    in ''
+      status=0
+      ${lib.escapeShellArgs prefix} ${script} ${lib.escapeShellArg (toString data)} || status=$?
+      case $status in
+        0) ;;
+        1)
+          echo "migration ${migration} of box ${box} is not due"
+          exit 0
+          ;;
+        *)
+          echo "the check of migration ${migration} of box ${box} failed with status $status" >&2
+          exit 1
+          ;;
+      esac
+    '';
+
+    # The tools on PATH of a migration's check and script.
+    migrationPath = pkgs: [pkgs.coreutils pkgs.gnugrep pkgs.gnused pkgs.findutils];
+
     # `box-data-owner <dir> <uid base>` gives a box's data directory to the
     # box before it starts.
     #

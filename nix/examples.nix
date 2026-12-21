@@ -89,6 +89,9 @@ in {
     huge = self.nixosConfigurations.example.extendModules {
       modules = [self.modules.nixos.box-check-huge];
     };
+    migrationRefused = self.nixosConfigurations.example.extendModules {
+      modules = [self.modules.nixos.box-check-migration-refused];
+    };
     # The example host with box-check-huge and a size `huge` of its own.
     hugeDefined = huge.extendModules {
       modules = [
@@ -209,6 +212,15 @@ in {
       "box 'box-check-huge' declares size 'huge', which host 'example' does not define in bulkhead.sizes"
     ];
     assert expect "a box with a size its host adds" (failed hugeDefined.config) [];
+    assert expect "a migration that widens its confinement and names an unknown container" (failed migrationRefused.config) [
+      "migration 'wide' of box 'box-check-migration-refused' sets its own network, ports, user namespace, user, cgroup, capabilities or security options, which the box sets for it"
+      "migration 'wide' of box 'box-check-migration-refused' is ordered against 'missing', which the box does not run"
+    ];
+    assert expect "the order of a pod's container after its migrations" host.systemd.services.podman-box-box-check-pod-web.requires [
+      "box-box-check-pod.service"
+      "box-box-check-pod-migrate-seed.service"
+      "box-box-check-pod-migrate-skipped.service"
+    ];
     assert expect "the slice of a box with a size its host adds" hugeDefined.config.systemd.slices."box-normal-box\\x2dcheck\\x2dhu".sliceConfig {
       MemoryMax = "64G";
       TasksMax = "infinity";

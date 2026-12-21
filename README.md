@@ -90,6 +90,10 @@ the `postgres` and `freshrss` boxes.
   and I/O weight and OOM priority. `size` (`sm`, `md`, `lg`, `xl`, or one the
   host defines) caps memory and process count. The default is `md`.
 - **Secrets.** The host decrypts them and hands each box its own, read-only.
+- **Migrations.** `migrations` declares one-shot steps that run before or after
+  a box's processes, such as a data conversion between major versions. A bash
+  check decides on every start of those processes whether a step runs. In a
+  pod, the step runs in its own container under the pod's confinement.
 
 ## Using it in your flake
 

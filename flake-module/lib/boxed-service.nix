@@ -53,6 +53,18 @@ in {
     # `boxSystem` sets `nixpkgs`, `overlays` or `config` for this box on every
     # host, over `bulkhead.boxSystem`.
     #
+    # `migrations` is a function of `{ edges, pkgs }` that returns one-shot
+    # steps by name, each `{ check; script; before ? []; after ? []; }`, with
+    # the box's package set. Each runs in the box as the unit
+    # `migrate-<name>`, which the units named in `before` require and start
+    # after, and which requires and starts after the units named in `after`.
+    # `check` and `script` are bash scripts that run as the box's root with
+    # `data` as `$1` and coreutils, grep, sed and findutils on PATH. `check`
+    # runs without `set -e`, `script` with `set -euo pipefail`. Exit status 0
+    # of `check` runs `script`, 1 skips it, any other fails the unit. A
+    # restart of a unit the migration is ordered against runs the check
+    # again.
+    #
     # Returns `.service`, the declaration; `.nixos`, the host module; and
     # `.systemFor { host; test ? false; }`, the box's own NixOS system for the
     # host named `host`, with `test.box` when `test` is set. The host starts
@@ -68,6 +80,7 @@ in {
       nixos ? null,
       test ? {},
       boxSystem ? {},
+      migrations ? null,
       ...
     } @ args: let
       common = lib'.common {
@@ -206,7 +219,63 @@ in {
                 networking.useHostResolvConf = false;
                 networking.nameservers = [placement.hostAddress];
               })
-            ];
+            ]
+            ++ lib.optional (migrations != null) ({
+              config,
+              pkgs,
+              ...
+            }: let
+              migs = migrations {inherit edges pkgs;};
+              unitsOf = units: map (u: "${u}.service") units;
+              # The migrations that run before unit `u`, and those that run
+              # after it.
+              around = field: u: map (m: "migrate-${m}.service") (lib.attrNames (lib.filterAttrs (_: mig: lib.elem u (mig.${field} or [])) migs));
+              ordered = lib.unique (lib.concatMap (mig: mig.before or [] ++ mig.after or []) (lib.attrValues migs));
+            in {
+              # The unit restarts with a unit in `after` through `requires`,
+              # and with a unit in `before` through `partOf`. A switch stops
+              # and starts units instead of restarting them, so the migration
+              # also starts the units in `before` it stopped, and a unit in
+              # `after` starts the migration.
+              systemd.services =
+                lib.mapAttrs' (m: mig:
+                  lib.nameValuePair "migrate-${m}" {
+                    description = "Migration ${m} of box ${name}";
+                    wantedBy = ["multi-user.target"];
+                    requires = unitsOf (mig.after or []);
+                    after = unitsOf (mig.after or []);
+                    before = unitsOf (mig.before or []);
+                    wants = unitsOf (mig.before or []);
+                    partOf = unitsOf (mig.before or []);
+                    path = lib'.migrationPath pkgs;
+                    serviceConfig = {
+                      Type = "oneshot";
+                      RemainAfterExit = true;
+                    };
+                    script = ''
+                      ${lib'.migrationCheck pkgs {
+                        inherit data;
+                        inherit (mig) check;
+                        box = name;
+                        migration = m;
+                      }}
+                      exec ${pkgs.writeShellScript "migrate-${m}" "set -euo pipefail\n${mig.script}"} ${lib.escapeShellArg (toString data)}
+                    '';
+                  })
+                migs
+                // lib.genAttrs ordered (u: {
+                  requires = around "before" u;
+                  after = around "before" u;
+                  wants = around "after" u;
+                });
+
+              assertions =
+                map (u: {
+                  assertion = config.systemd.services.${u}.serviceConfig ? ExecStart || config.systemd.services.${u}.script != "";
+                  message = "a migration of box '${name}' is ordered against '${u}', but the box runs no such unit";
+                })
+                ordered;
+            });
         };
     in {
       service = lib'.serviceOf lib'.mkBoxedService args;
