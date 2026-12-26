@@ -58,6 +58,32 @@ in {
         if lib.isAttrs test && lib.all (f: lib.elem f testFields) (lib.attrNames test)
         then test
         else throw "box '${name}' sets `test` to something other than a set of ${lib.concatStringsSep ", " testFields}; what replaces part of the box in its check goes under `test.${lib.head testFields}`";
+      # A box says how to tell that it works, or why nothing can.
+      healthAssertions = let
+        inherit (declared) health;
+        endpoints = lib.optionalAttrs (health != null) health.endpoints;
+        standIn = kind == "pod" && checkedTest.containers or null != null;
+      in
+        [
+          {
+            assertion = health != null && (health.none == null) != (endpoints == {});
+            message = "box '${name}' declares ${
+              if health != null && endpoints != {}
+              then "both `health.endpoints` and `health.none`"
+              else "no `health`"
+            }; it takes the endpoints that answer while the service works in `health.endpoints`, or the reason it has none in `health.none`";
+          }
+        ]
+        ++ lib.mapAttrsToList (port: _: {
+          assertion = declared.ports ? ${port};
+          message = "box '${name}' declares a health endpoint on port '${port}', which it does not list in `ports`";
+        })
+        endpoints
+        ++ lib.mapAttrsToList (port: e: {
+          assertion = !standIn || e.untested != null;
+          message = "pod '${name}' replaces containers in its check (`test.containers`), so the check cannot vouch for its health endpoint on '${port}'; state that in `health.endpoints.${port}.untested`";
+        })
+        endpoints;
       edges = lib.mapAttrs (target: svc:
         lib.mapAttrs (port: _: let
           edge = lib.findFirst (e: e.service == target && e.port == port) null (lib'.edgesOf name);
@@ -142,7 +168,8 @@ in {
               assertion = declared.lan == null || lib.all (s: s.gateway == null) segments;
               message = "box '${name}' takes connections at a `lan` address and routes the house network through a segment, which sends the replies past its host";
             }
-          ];
+          ]
+          ++ healthAssertions;
 
         # The bounds of the box's size, on a slice that holds every unit of
         # a NixOS box and every container of a pod. An unknown size fails

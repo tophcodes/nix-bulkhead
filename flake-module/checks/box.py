@@ -169,13 +169,56 @@ for seg in me["segments"]:
         for port in ports[box]:
             assert connects(f"ip netns exec {peer}", seg["address"], port), f"LAN peer -> {box}:{port}"
 
+# The service's declared health, requested as the proxy sends a request.
+import time
+
+health = params["health"]
+proxy_user = params["proxyUser"]
+
+def health_status(endpoint):
+    # The status code, or "000" when nothing answers.
+    headers = ""
+    if endpoint["domain"]:
+        headers = " ".join(f"-H {shlex.quote(h)}" for h in [
+            f"Host: {endpoint['domain']}",
+            f"X-Forwarded-Host: {endpoint['domain']}",
+            "X-Forwarded-Proto: https",
+        ])
+    url = shlex.quote(f"http://{me['address']}:{endpoint['number']}{endpoint['path']}")
+    return host.execute(f"runuser -u {proxy_user} -- curl -s -o /dev/null -w '%{{http_code}}' --max-time 10 {headers} {url}")[1].strip()
+
+def box_log():
+    if is_pod(box):
+        units = " ".join(f"-u podman-{c}.service" for c in me["containers"])
+        return host.execute(f"journalctl {units} -n 60 --no-pager")[1]
+    return host.execute(f"journalctl -M {machine_of(box)} -n 60 --no-pager")[1]
+
+if health["none"]:
+    print(f"{box} declares no health endpoint: {health['none']}")
+for port, endpoint in health["endpoints"].items():
+    path = endpoint["path"]
+    if endpoint["untested"]:
+        print(f"{box} is not asked for {path} on '{port}' here: {endpoint['untested']}")
+        continue
+    with subtest(f"{box} answers {path} on '{port}'"):
+        wanted = [str(s) for s in endpoint["status"]]
+        until = time.monotonic() + 300
+        while (status := health_status(endpoint)) not in wanted:
+            if time.monotonic() > until:
+                print(box_log())
+                raise AssertionError(f"{path} on '{port}' answers {status} after 300 seconds, not {' or '.join(wanted)}")
+            time.sleep(2)
+        # A program that crashes and restarts can answer in between.
+        time.sleep(10)
+        status = health_status(endpoint)
+        if status not in wanted:
+            print(box_log())
+        assert status in wanted, f"{path} on '{port}' answered once and {status} ten seconds later"
+
 # The service's test snippet (`test.script`), run last with handles to the
 # boxes the check boots. Each handle method and `as_proxy` spend from one
 # budget of `test.timeout` seconds and raise TimeoutError once it is spent.
-import time
-
 snippet = me["test"]
-proxy_user = params["proxyUser"]
 # Set when the snippet starts.
 deadline = 0.0
 

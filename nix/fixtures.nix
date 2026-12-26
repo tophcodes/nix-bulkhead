@@ -27,6 +27,7 @@
   }: {
     inherit data reaches segments;
     ports.http = 8080;
+    health.endpoints.http.path = "/";
     confine = ["nginx"];
     box = {ports, ...}: {
       system.stateVersion = "26.05";
@@ -196,11 +197,31 @@ in {
   # A size the example host does not define, which its evaluation refuses.
   flake.boxes.box-check-huge = fixture {name = "box-check-huge";} // {size = "huge";};
 
+  # No `health`, which the example host's evaluation refuses.
+  flake.boxes.box-check-silent = removeAttrs (fixture {name = "box-check-silent";}) ["health"];
+
   flake.pods = {
+    # A stand-in in its check without a word on what the check then proves,
+    # an endpoint on a port it does not declare, and a reason for no endpoints
+    # next to them, all of which the example host's evaluation refuses.
+    box-check-stand-in = {
+      ports.http = 8080;
+      health = {
+        none = "it has two";
+        endpoints = {
+          http.path = "/";
+          missing.path = "/";
+        };
+      };
+      containers = {pkgs, ...}: {web.imageStream = image pkgs "box-check-stand-in" (httpd 8080);};
+      test.containers = {pkgs, ...}: {web.imageStream = image pkgs "box-check-stand-in" (httpd 8080);};
+    };
+
     # busybox httpd on port 80 as a user other than root, which binds there
     # with `lowPorts` only.
     box-check-pod = {
       ports.http = 80;
+      health.endpoints.http.path = "/";
       lowPorts = true;
       segments.lanseg.address = "10.77.0.11/24";
       data = "/var/lib/box-check-pod";
@@ -285,6 +306,7 @@ in {
     # does not run, which the example host's evaluation refuses.
     box-check-migration-refused = {
       ports.http = 8080;
+      health.none = "its evaluation fails, so it never runs";
       containers = {pkgs, ...}: {
         web.imageStream = image pkgs "box-check-migration-refused" (httpd 8080);
       };
@@ -305,6 +327,10 @@ in {
     # its place.
     box-check-hostids = {
       ports.http = 8080;
+      health.endpoints.http = {
+        path = "/";
+        untested = "its own container exits at once, and a test container answers in its place";
+      };
       hostIds = {
         uid = 1500;
         gid = 1500;

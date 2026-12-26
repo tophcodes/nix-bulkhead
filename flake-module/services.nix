@@ -131,6 +131,57 @@ in {
           '';
         };
 
+        health = mkOption {
+          default = null;
+          example = {endpoints.http.path = "/healthz";};
+          description = ''
+            How to tell that the service works. A box declares `endpoints`,
+            or in `none` why it has none; a host that runs a box with neither
+            fails evaluation. The box check requests every endpoint, and the
+            importing flake derives its probes and alerts from the same
+            declaration. Null for a service outside a box.
+          '';
+          type = types.nullOr (types.submodule {
+            options = {
+              none = mkOption {
+                type = types.nullOr types.nonEmptyStr;
+                default = null;
+                example = "a timer runs it once a day and it serves no port";
+                description = "Why the service has no endpoint to request.";
+              };
+              endpoints = mkOption {
+                default = {};
+                description = "HTTP endpoints that answer while the service works, by the name of their port in `ports`.";
+                type = types.attrsOf (types.submodule {
+                  options = {
+                    path = mkOption {
+                      type = types.strMatching "/[^[:space:]]*";
+                      example = "/healthz";
+                      description = "Path, with its query if any, that answers a GET without credentials.";
+                    };
+                    status = mkOption {
+                      type = types.nonEmptyListOf (types.ints.between 100 599);
+                      default = [200];
+                      description = "The status codes that count as working. A redirect is not followed.";
+                    };
+                    untested = mkOption {
+                      type = types.nullOr types.nonEmptyStr;
+                      default = null;
+                      example = "the container needs a USB dongle, and a stand-in replaces it";
+                      description = ''
+                        Why the box check does not request this endpoint, or
+                        null. A pod with `test.containers` states it on every
+                        endpoint, since a stand-in's answer says nothing about
+                        the image a host runs.
+                      '';
+                    };
+                  };
+                });
+              };
+            };
+          });
+        };
+
         reaches = mkOption {
           default = [];
           description = ''

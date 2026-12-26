@@ -14,6 +14,7 @@
 in {
   flake.boxes.postgres = {
     ports.postgres = 5432;
+    health.none = "postgres speaks no HTTP; its test script asks it a query";
     data = "/var/lib/postgresql";
     # The client's `db-password` declaration, so both boxes decrypt the same
     # file.

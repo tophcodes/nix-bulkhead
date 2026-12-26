@@ -3,6 +3,8 @@
   flake.boxes.linkding = {
     domain.name = "links.example.org";
     ports.http = 9090;
+    # Answers 200 while linkding reaches its database.
+    health.endpoints.http.path = "/health";
     # linkding fetches the title, description and favicon of each bookmarked
     # page.
     internet = true;

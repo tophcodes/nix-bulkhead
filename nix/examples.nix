@@ -92,6 +92,12 @@ in {
     migrationRefused = self.nixosConfigurations.example.extendModules {
       modules = [self.modules.nixos.box-check-migration-refused];
     };
+    silent = self.nixosConfigurations.example.extendModules {
+      modules = [self.modules.nixos.box-check-silent];
+    };
+    standIn = self.nixosConfigurations.example.extendModules {
+      modules = [self.modules.nixos.box-check-stand-in];
+    };
     # The example host with box-check-huge and a size `huge` of its own.
     hugeDefined = huge.extendModules {
       modules = [
@@ -208,6 +214,15 @@ in {
     };
     assert expect "the slice of box-check-b's container" host.systemd.services."container@${machineB}".serviceConfig.Slice "box-normal-box\\x2dcheck\\x2db.slice";
     assert expect "the cgroup parent of the pod's container" (lib.elem "--cgroup-parent=box-normal-box\\x2dcheck\\x2dpo.slice" host.virtualisation.oci-containers.containers.box-box-check-pod-web.extraOptions) true;
+    assert expect "a box without `health`" (failed silent.config) [
+      "box 'box-check-silent' declares no `health`; it takes the endpoints that answer while the service works in `health.endpoints`, or the reason it has none in `health.none`"
+    ];
+    assert expect "a pod with a stand-in and an endpoint on an unknown port" (lib.filter (lib.hasInfix "health") (failed standIn.config)) [
+      "box 'box-check-stand-in' declares both `health.endpoints` and `health.none`; it takes the endpoints that answer while the service works in `health.endpoints`, or the reason it has none in `health.none`"
+      "box 'box-check-stand-in' declares a health endpoint on port 'missing', which it does not list in `ports`"
+      "pod 'box-check-stand-in' replaces containers in its check (`test.containers`), so the check cannot vouch for its health endpoint on 'http'; state that in `health.endpoints.http.untested`"
+      "pod 'box-check-stand-in' replaces containers in its check (`test.containers`), so the check cannot vouch for its health endpoint on 'missing'; state that in `health.endpoints.missing.untested`"
+    ];
     assert expect "a box with a size its host does not define" (failed huge.config) [
       "box 'box-check-huge' declares size 'huge', which host 'example' does not define in bulkhead.sizes"
     ];

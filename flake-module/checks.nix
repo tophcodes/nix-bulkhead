@@ -81,7 +81,10 @@ in {
 
   # Declares no edge, so the proxy refuses it every route.
   config.flake.boxes = lib.mkIf (cfg.enable && cfg.proxy) {
-    ${stranger}.box.system.stateVersion = "26.05";
+    ${stranger} = {
+      health.none = "it runs no service and only tests that the fence refuses it";
+      box.system.stateVersion = "26.05";
+    };
   };
 
   config.bulkhead.lib = {
@@ -361,7 +364,29 @@ in {
       checkTest pkgs {
         name = "box-${name}";
         present = lib.unique ([name] ++ lib.optional cfg.proxy stranger ++ targets);
-        params = {inherit name proxyEdges;};
+        params = {
+          inherit name proxyEdges;
+          health = let
+            inherit (services.${name}) domain health;
+            # The name the proxy serves a port at, which it passes on as the
+            # request's Host; null for a port without a route.
+            nameOf = port:
+              lib.findFirst (n: n != null) null (map (r:
+                if r.port == port
+                then r.name
+                else null)
+              (lib.optionals (domain != null) ([domain.routes.default] ++ lib.attrValues domain.routes)));
+          in {
+            inherit (health) none;
+            endpoints = lib.mapAttrs (port: e:
+              e
+              // {
+                number = services.${name}.ports.${port};
+                domain = nameOf port;
+              })
+            health.endpoints;
+          };
+        };
         script = builtins.readFile ./checks/box.py;
       };
   in {
