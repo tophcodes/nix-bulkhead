@@ -233,6 +233,7 @@ in {
     ];
     assert expect "the order of a pod's container after its migrations" host.systemd.services.podman-box-box-check-pod-web.requires [
       "box-box-check-pod.service"
+      "bulkhead-data-box-check-pod.service"
       "box-box-check-pod-migrate-seed.service"
       "box-box-check-pod-migrate-skipped.service"
     ];

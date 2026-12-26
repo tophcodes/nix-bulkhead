@@ -20,7 +20,11 @@ in {
     # the box's network.
     #
     # `data` is a host directory bound into the box at the same path. The
-    # host creates it owned by the box's root and backs it up.
+    # host creates it owned by the box's root and backs it up. From the first
+    # start on, the box starts only while the directory holds the data that
+    # start marked (dataGuard). `dataGeneration` is an integer, 1 by default.
+    # Changing it makes the next start take the directory as it is, for a box
+    # that begins again under a new `data` or was restored without its marker.
     #
     # `credentials` maps a credential ID to an encrypted file (credentialsOf).
     # A unit in the box reads one, read-only, after naming it in
@@ -74,6 +78,7 @@ in {
       name,
       box,
       data ? null,
+      dataGeneration ? 1,
       credentials ? {},
       confine ? [],
       user ? null,
@@ -84,7 +89,7 @@ in {
       ...
     } @ args: let
       common = lib'.common {
-        inherit name data confine test;
+        inherit name data dataGeneration confine test;
         kind = "nixos";
         credentials = lib'.credentialsOf credentials;
       };
@@ -374,9 +379,15 @@ in {
           };
         };
 
+        # A box that waits for its first deploy has not started, so its data
+        # directory may still arrive from another host.
+        systemd.services."bulkhead-data-${name}" = lib.mkIf (data != null) {
+          unitConfig.ConditionPathExists = system;
+        };
+
         systemd.services."container@${placement.machine}" = {
-          requires = ["box-${name}.service"];
-          after = ["box-${name}.service"];
+          requires = ["box-${name}.service"] ++ common.dataUnits;
+          after = ["box-${name}.service"] ++ common.dataUnits;
           partOf = ["box-${name}.service"];
           # A box without a profile waits for its first deploy, which starts
           # it. systemd skips the unit without marking it failed.
@@ -386,7 +397,6 @@ in {
               echo "box '${name}': the host was built for contract $(cat /etc/bulkhead/boxes/${name}/contract), its system for $(cat ${system}/bulkhead-contract 2>/dev/null || echo none); deploy the box" >&2
               exit 1
             fi
-            ${lib.optionalString (data != null) "${lib'.dataOwner pkgs} ${data} ${toString placement.uidBase}"}
             # A killed nspawn takes the box's network namespace down with the
             # inside ends, and each veth pair with them.
             if ! ${pkgs.iproute2}/bin/ip link show ${network.transit} >/dev/null 2>&1; then

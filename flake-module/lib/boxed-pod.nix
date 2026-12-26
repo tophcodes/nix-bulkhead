@@ -23,6 +23,7 @@ in {
     #
     # `data` is created and backed up as in mkBoxedService. A container mounts
     # it through `volumes`; the box's root creates missing directories below.
+    # `dataGeneration` works as in mkBoxedService.
     #
     # `credentials.<id>` lands read-only at /run/secrets/<id> in every
     # container, owned by its `uid`.
@@ -64,6 +65,7 @@ in {
       name,
       containers,
       data ? null,
+      dataGeneration ? 1,
       credentials ? {},
       hostIds ? null,
       lowPorts ? false,
@@ -74,7 +76,7 @@ in {
     } @ args: let
       creds = lib'.credentialsOf credentials;
       common = lib'.common {
-        inherit name data hostIds test;
+        inherit name data dataGeneration hostIds test;
         kind = "pod";
         credentials = creds;
       };
@@ -241,8 +243,8 @@ in {
           # instead of restarting them, so the migration also starts the
           # containers in `before` it stopped, and a container in `after`
           # starts the migration (see the container units).
-          requires = ["${unit}.service"] ++ after;
-          after = ["${unit}.service"] ++ after;
+          requires = ["${unit}.service"] ++ common.dataUnits ++ after;
+          after = ["${unit}.service"] ++ common.dataUnits ++ after;
           inherit before;
           wants = before;
           partOf = before;
@@ -298,8 +300,8 @@ in {
                   follow = map (m: "${migrationUnit m}.service") (lib.attrNames (lib.filterAttrs (_: mig: lib.elem c (mig.after or [])) migs));
                 in
                   lib.nameValuePair "podman-${unit}-${c}" {
-                    requires = ["${unit}.service"] ++ precede;
-                    after = ["${unit}.service"] ++ precede;
+                    requires = ["${unit}.service"] ++ common.dataUnits ++ precede;
+                    after = ["${unit}.service"] ++ common.dataUnits ++ precede;
                     wants = follow;
                     partOf = ["${unit}.service"];
                     serviceConfig =
@@ -387,26 +389,14 @@ in {
             }) (mig.before or [] ++ mig.after or []))
           migs);
 
-        # The box's data and network (boxNetwork), before any container
-        # starts.
+        # The directories below the box's data and its network (boxNetwork),
+        # before any container starts.
         systemd.services.${unit} = {
           description = "Network and data of box ${name}";
           wantedBy = ["multi-user.target"];
+          requires = common.dataUnits;
+          after = common.dataUnits;
           script = ''
-            ${lib.optionalString (data != null) (
-              if hostIds == null
-              then "${lib'.dataOwner pkgs} ${data} ${toString uidBase}"
-              # The box's host user owns its data. A directory another account
-              # owns stays untouched, and the box does not start.
-              else ''
-                if [ ! -e ${data} ]; then
-                  ${pkgs.coreutils}/bin/install -d -o ${toString hostIds.uid} -g ${toString hostIds.gid} ${data}
-                elif [ "$(${pkgs.coreutils}/bin/stat -c %u ${data})" != ${toString hostIds.uid} ]; then
-                  echo "${data} is not owned by UID ${toString hostIds.uid}, the user box ${name} runs as" >&2
-                  exit 1
-                fi
-              ''
-            )}
             ${lib.optionalString (dataMounts != []) "${pkgs.util-linux}/bin/setpriv --reuid=${toString owner.uid} --regid=${toString owner.gid} --clear-groups ${pkgs.coreutils}/bin/mkdir -p ${lib.escapeShellArgs dataMounts}"}
             ${network.start}
           '';

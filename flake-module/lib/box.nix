@@ -10,7 +10,7 @@ in {
   config.bulkhead.lib = {
     # What both forms of a box share: the addresses of its edges, and the host
     # module that registers the box, decrypts its credentials, backs up its
-    # data and routes to it.
+    # data, guards it and routes to it.
     #
     # `test` is the wrapper's `test` set. `test.script` is Python for the NixOS
     # test driver, or a function of `{ pkgs, ports, edges }` that returns it;
@@ -22,6 +22,7 @@ in {
       name,
       kind,
       data,
+      dataGeneration ? 1,
       confine ? [],
       hostIds ? null,
       credentials,
@@ -84,6 +85,10 @@ in {
           message = "pod '${name}' replaces containers in its check (`test.containers`), so the check cannot vouch for its health endpoint on '${port}'; state that in `health.endpoints.${port}.untested`";
         })
         endpoints;
+      generation =
+        if lib.isInt dataGeneration
+        then toString dataGeneration
+        else throw "box '${name}' sets `dataGeneration` to something other than an integer";
       edges = lib.mapAttrs (target: svc:
         lib.mapAttrs (port: _: let
           edge = lib.findFirst (e: e.service == target && e.port == port) null (lib'.edgesOf name);
@@ -105,6 +110,10 @@ in {
       services;
     in {
       inherit placement declared segments secret slice edges;
+
+      # The unit that guards the box's data, for the `requires` and `after`
+      # of every unit that starts a process of the box.
+      dataUnits = lib.optional (data != null) "bulkhead-data-${name}.service";
 
       # The field of `test` that overrides the box in its check, or null.
       testOverride = checkedTest.${lib.head testFields} or null;
@@ -185,11 +194,43 @@ in {
 
         # The unit that builds the box's network starts after its firewall,
         # and after the bridge of each LAN segment it joins.
-        systemd.services."box-${name}" = let
-          deps = ["box-firewall.service"] ++ map (s: "sys-subsystem-net-devices-${s.bridge}.device") segments;
-        in {
-          requires = deps;
-          after = deps;
+        systemd.services = {
+          "box-${name}" = let
+            deps = ["box-firewall.service"] ++ map (s: "sys-subsystem-net-devices-${s.bridge}.device") segments;
+          in {
+            requires = deps;
+            after = deps;
+          };
+
+          # Hands `data` to the box and refuses the start when the data the
+          # box had on this host is gone. The unit ends inactive, so every
+          # start of a unit that requires it runs it again. A refusal leaves
+          # it failed, and the units that require it do not start.
+          "bulkhead-data-${name}" = lib.mkIf (data != null) {
+            description = "Data of box ${name}";
+            # A `nofail` mount is not ordered before the boxes otherwise.
+            # systemd starts the unit even when the mount fails, so the unit
+            # itself reports the missing data.
+            unitConfig.WantsMountsFor = data;
+            serviceConfig.Type = "oneshot";
+            script = ''
+              ${
+                if hostIds == null
+                then "${lib'.dataOwner pkgs} ${data} ${toString placement.uidBase}"
+                # The box's host user owns its data. A directory another
+                # account owns stays untouched, and the box does not start.
+                else ''
+                  if [ ! -e ${data} ]; then
+                    ${pkgs.coreutils}/bin/install -d -o ${toString hostIds.uid} -g ${toString hostIds.gid} ${data}
+                  elif [ "$(${pkgs.coreutils}/bin/stat -c %u ${data})" != ${toString hostIds.uid} ]; then
+                    echo "${data} is not owned by UID ${toString hostIds.uid}, the user box ${name} runs as" >&2
+                    exit 1
+                  fi
+                ''
+              }
+              ${lib'.dataGuard pkgs} ${lib.escapeShellArgs [name data generation]}
+            '';
+          };
         };
 
         bulkhead.boxes.${name} = {
@@ -380,6 +421,87 @@ in {
               # chown clears setuid and setgid; put the mode back.
               [ "$type" = l ] || chmod "$mode" "$path"
             done
+        '';
+      });
+
+    # The host directory with one record per box whose data was initialized on
+    # this host. An importing flake backs it up next to the boxes' data, so a
+    # host restored from a backup refuses a box until its data is back.
+    dataRecords = "/var/lib/bulkhead/data-records";
+
+    # `box-data-guard <service> <dir> <generation>` compares a box's data
+    # directory with the host's record of it, before the box starts. The
+    # record holds the ID of the data and the generation the box declared; the
+    # directory carries the same ID in the file `bulkhead-marker`.
+    #
+    # - Without a record, this is the box's first start on the host. The guard
+    #   takes the directory as it is, keeps a marker that came along with the
+    #   data, and writes what is missing.
+    # - With a record of the declared generation, a missing or different
+    #   marker fails the start.
+    # - With a record of another generation, the declaration vouches for the
+    #   directory, and the guard takes it as on a first start.
+    #
+    # The box writes to the directory, so the guard reads and writes the marker
+    # as the directory's owner: a link in its place leads to nothing the box's
+    # own user may not write. The name has no leading dot, so `rm -rf <dir>/*`
+    # removes the marker with the data.
+    #
+    # The marker reaches the disk before the record does. A crash in between
+    # leaves a first start behind.
+    #
+    # Known limitation: the guard cannot tell a service that opens a new
+    # database next to its old one, nor a file missing beside the marker.
+    dataGuard = pkgs:
+      lib.getExe (pkgs.writeShellApplication {
+        name = "box-data-guard";
+        runtimeInputs = [pkgs.coreutils pkgs.findutils pkgs.util-linux];
+        text = ''
+          service=$1 data=$2 generation=$3
+          records=${lib'.dataRecords}
+          record=$records/$service marker=$data/bulkhead-marker
+
+          uid=$(stat -c %u "$data") gid=$(stat -c %g "$data")
+          as_owner() { setpriv --reuid="$uid" --regid="$gid" --clear-groups "$@"; }
+
+          found=
+          if as_owner test -f "$marker"; then
+            found=$(as_owner head -c 36 "$marker")
+            [[ $found =~ ^[0-9a-f-]{36}$ ]] || found=
+          fi
+
+          if [ -e "$record" ]; then
+            read -r id recorded < "$record"
+            if [ "$recorded" = "$generation" ]; then
+              [ "$found" = "$id" ] && exit 0
+              if [ -z "$found" ]; then
+                echo "$data holds no marker, but box $service had data $id on this host" >&2
+              else
+                echo "$data is marked $found, but box $service had data $id on this host" >&2
+              fi
+              echo "refusing to start the box. Mount or restore its data, or change dataGeneration in its declaration to accept $data as it is" >&2
+              exit 1
+            fi
+            echo "box $service goes from data generation $recorded to $generation and accepts $data as it is"
+          elif [ -n "$found" ]; then
+            echo "box $service starts on this host for the first time, with data $found"
+          elif [ -n "$(find "$data" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+            echo "adopting the unmarked data of box $service in $data"
+          else
+            echo "box $service starts for the first time, with an empty $data"
+          fi
+
+          if [ -z "$found" ]; then
+            found=$(cat /proc/sys/kernel/random/uuid)
+            # shellcheck disable=SC2016
+            as_owner ${pkgs.runtimeShell} -c 'umask 022; echo "$1" > "$2" && ${pkgs.coreutils}/bin/sync "$2"' marker "$found" "$marker"
+          fi
+
+          install -d -m 0700 "$records"
+          echo "$found $generation" > "$record.new"
+          sync "$record.new"
+          mv "$record.new" "$record"
+          sync "$records"
         '';
       });
 

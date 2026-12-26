@@ -8,8 +8,8 @@
 #   port below 1024, a host directory, a device, a second container that
 #   shares its slice, migrations before and after a container and a test
 #   script that runs in one of its containers;
-# - a pod without a user namespace, with data, a credential and a test
-#   container.
+# - a pod without a user namespace, with data of a second generation, a
+#   credential and a test container.
 #
 # box-check-a, the edges' target, is the one box with `internet`.
 #
@@ -337,6 +337,7 @@ in {
         reason = "the check covers a box without a user namespace";
       };
       data = "/var/lib/box-check-hostids";
+      dataGeneration = 2;
       credentials.token = /dev/null;
       containers = {pkgs, ...}: {
         web = {
