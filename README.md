@@ -92,6 +92,10 @@ the `postgres` and `freshrss` boxes.
   and I/O weight and OOM priority. `size` (`sm`, `md`, `lg`, `xl`, or one the
   host defines) caps memory and process count. The default is `md`.
 - **Secrets.** The host decrypts them and hands each box its own, read-only.
+- **Lost data.** A box that had data on its host refuses to start once that data
+  is gone, and leaves a failed unit. An unmounted disk or a broken restore
+  therefore stops the service before it can start empty. See
+  [docs/deploys.md](docs/deploys.md#data-that-is-gone).
 - **Migrations.** `migrations` declares one-shot steps that run before or after
   a box's processes, such as a data conversion between major versions. A bash
   check decides on every start of those processes whether a step runs. In a

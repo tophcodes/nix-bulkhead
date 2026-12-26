@@ -68,3 +68,38 @@ back.
 
 A host deploy that changes the firewall reloads the rules in place. Adding a
 box to a host does not restart the boxes that already run there.
+
+## Data that is gone
+
+The first start of a box with `data` writes the file `bulkhead-marker` with a
+random ID into the data directory, and a record with the same ID to
+`/var/lib/bulkhead/data-records/<service>` on the host. Every later start
+compares the two in the unit `bulkhead-data-<service>`. When the marker is
+missing or holds another ID, that unit fails and the box does not start:
+
+```
+/var/lib/linkding holds no marker, but box linkding had data 3f1c... on this host
+```
+
+Mount or restore the data and start the box again. Back up
+`/var/lib/bulkhead/data-records` next to the data directories, so a host
+restored from a backup refuses a box until its data is back.
+
+A box that ran before its host kept records is not refused. Its next start
+marks the data it finds and writes the record.
+
+`dataGeneration` in the declaration, 1 by default, makes the host accept the
+data directory as it is. The next start after a change of the number marks the
+directory and records the new number. bulkhead deletes no data.
+
+- **Start from scratch:** point `data` at a new directory and raise
+  `dataGeneration`. The old directory stays, and reverting both returns to it.
+- **Restore a snapshot without a marker**, from before the box was marked:
+  restore it, then raise `dataGeneration`.
+- **Move a box to another host:** copy the data directory with its marker before
+  the box starts there for the first time. The declaration stays the same. A box
+  that starts on the new host before the copy arrives counts as new and starts
+  empty.
+
+The guard checks for the marker alone. It does not see a missing database file
+next to it, or a service configured to open another file.
