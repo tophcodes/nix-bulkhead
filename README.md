@@ -23,6 +23,8 @@ This is most of linkding's declaration:
 flake.boxes.linkding = {
   domain.name = "links.example.org";
   ports.http = 9090;
+  # What answers while linkding works. The VM test requests it.
+  health.endpoints.http.path = "/health";
   # linkding talks to the `postgres` port of the postgres service.
   reaches = [
     {

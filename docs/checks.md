@@ -9,11 +9,51 @@ box together with the boxes it talks to and fails if:
 - a file in the box or its data directory belongs to the wrong user,
 - a unit in `confine` gets out of its sandbox,
 - a declared port or connection does not work,
+- a health endpoint does not answer with one of its status codes,
 - a LAN port does not answer.
 
 With `bulkhead.checks.proxy` set, the test also boots a box that declares no
 connections and makes sure the proxy lets it through nowhere. Set
 `bulkhead.checks.enable = false` to get no checks at all.
+
+## Health
+
+Every box declares how to tell that its service works, or why nothing can. A
+host that runs a box with neither fails evaluation.
+
+```nix
+health.endpoints.http.path = "/healthz";      # port name in `ports`, path that answers a GET
+health.endpoints.admin = {
+  path = "/";
+  status = [401];                             # default [200]; redirects are not followed
+};
+```
+
+```nix
+health.none = "a timer runs it once a day and it serves no port";
+```
+
+The test requests each endpoint as the proxy user, with the `Host` the proxy
+passes on. The endpoint has 300 seconds to answer with one of its codes and has
+to do so again 10 seconds later, which catches a program that crashes and
+restarts.
+
+A pod with `test.containers` runs a stand-in in its test, so the test cannot
+prove that the real image starts. Such a pod states that on each endpoint:
+
+```nix
+health.endpoints.http = {
+  path = "/";
+  untested = "the container needs a USB dongle, and a stand-in replaces it";
+};
+```
+
+The test then prints the reason and skips the request. Any box may set
+`untested` on an endpoint that cannot answer without the internet or without
+its data.
+
+bulkhead itself watches nothing on a running host. The importing flake reads
+`flake.services.<name>.health` and derives its probes and alerts from it.
 
 ## Your own test script
 
