@@ -89,6 +89,12 @@ in {
                 start(name)
                 assert ids(name) == (marked, recorded)
 
+            with subtest(f"{name}: the guard runs for ten units that start within a second"):
+                # Every container of a pod starts the guard. systemd refuses
+                # the sixth start of a unit within 10 seconds by default.
+                host.succeed(f"for i in $(seq 10); do systemctl start {guard(name)} || exit 1; done")
+                assert host.succeed(f"systemctl show -P ActiveState {guard(name)}").strip() != "failed"
+
             with subtest(f"{name}: a start with emptied data fails"):
                 stop(name)
                 host.succeed(f"cp -a {data(name)} /var/lib/aside", f"rm -rf {data(name)}/*")

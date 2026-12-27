@@ -212,6 +212,11 @@ in {
             # systemd starts the unit even when the mount fails, so the unit
             # itself reports the missing data.
             unitConfig.WantsMountsFor = data;
+            # Every unit of the box starts the guard again, and a pod of ten
+            # containers does so ten times within a second. systemd refuses
+            # the sixth start of a unit within 10 seconds by default, which
+            # leaves the guard failed and the box stopped.
+            unitConfig.StartLimitIntervalSec = 0;
             serviceConfig.Type = "oneshot";
             script = ''
               ${
