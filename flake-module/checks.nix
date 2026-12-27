@@ -147,6 +147,12 @@ in {
           ( ${command} ) | age -r "$(age-keygen -y ${identity})" -o "$out"
         '')
       (lib.groupBy (n: fileKey secrets.${n}.file) (lib.attrNames secrets));
+
+      # The stub alone, for a secret that a host module declares itself and
+      # that belongs to no box.
+      stub = pkgs.runCommand "box-credential-stub.age" {nativeBuildInputs = [pkgs.age];} ''
+        printf %s test-credential@example.org | age -r "$(age-keygen -y ${identity})" -o "$out"
+      '';
     in {
       imports =
         [
@@ -165,6 +171,10 @@ in {
                   type = lib.types.raw;
                   default = null;
                 };
+                # A host module names its own secrets by `rekeyFile`, which
+                # the test host cannot decrypt. Each of them decrypts to the
+                # stub.
+                config.file = lib.mkOptionDefault stub;
               });
             };
           }

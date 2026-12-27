@@ -402,7 +402,7 @@ The test host of a box check SHALL receive every credential of its boxes encrypt
 - **THEN** the box reads `box-check-token` from the file agenix decrypted
 
 ### Requirement: Box checks generate credentials at build time
-A box check SHALL produce one value per credential file at build time: the `test` value of a credential that names the file, else the output of the credential's generator, else a fixed stub. The plaintext SHALL NOT reach the store. Evaluation of the check SHALL fail for a credential whose generator reads other secrets and that has no `test` value.
+A box check SHALL produce one value per credential file at build time: the `test` value of a credential that names the file, else the output of the credential's generator, else a fixed stub. A secret that a host module declares itself, outside every box's credentials, SHALL decrypt to the fixed stub. The plaintext SHALL NOT reach the store. Evaluation of the check SHALL fail for a credential whose generator reads other secrets and that has no `test` value.
 
 #### Scenario: A generator reads another secret
 - **WHEN** a credential's generator declares `dependencies` and the credential has no `test` value
