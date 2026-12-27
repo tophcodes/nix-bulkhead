@@ -140,6 +140,14 @@ for unit in me["confine"]:
         exposure = float(found(r"Overall exposure level for \S+: (\d+\.\d+)", report))
         assert exposure <= threshold, f"{unit} scores {exposure}, above {threshold}"
 
+if is_pod(box):
+    with subtest(f"{box} loads each of its images once"):
+        # Containers that share an image start together. Each load of an
+        # image of several GiB writes it to the disk once more.
+        units = " ".join(f"-u podman-{c}.service" for c in me["containers"])
+        loaded = host.succeed(f"journalctl {units} --no-pager -o cat | grep '^Loaded image' || true").splitlines()
+        assert len(loaded) == len(set(loaded)), f"loaded more than once: {sorted(loaded)}"
+
 with subtest("the proxy reaches every declared port and the box its edges"):
     for name, numbers in ports.items():
         for port in numbers:

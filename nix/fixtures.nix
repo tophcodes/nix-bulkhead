@@ -253,6 +253,12 @@ in {
           imageStream = image pkgs "box-check-pod-idle" ["sleep" "infinity"];
           user = "1000:1000";
         };
+        # The image of `idle` a second time, as the workers of one program
+        # share theirs.
+        idle-twin = {
+          imageStream = image pkgs "box-check-pod-idle" ["sleep" "infinity"];
+          user = "1000:1000";
+        };
       };
       # A due migration before `web`, one whose check skips it, and one
       # after `web` that reaches it.

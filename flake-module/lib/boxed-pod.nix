@@ -119,6 +119,10 @@ in {
       # moves. nixpkgs' own step loads the image on every start, which takes
       # minutes for an image of several GiB and stalls an activation.
       #
+      # Containers that share an image start together, so the step holds a
+      # lock per image: the first container loads it, and the others wait
+      # and find the marker.
+      #
       # An uncompressed tar from dockerTools.pullImage is stored compressed
       # with zstd, which `podman load` reads directly, at about a third of
       # its size.
@@ -137,15 +141,18 @@ in {
           else spec.imageStream
         )}";
       in ''
-        if [ ! -e ${marker} ] || ! ${podman} image exists ${lib.escapeShellArg (image spec)}; then
-          ${
+        mkdir -p /var/lib/box-images
+        (
+          ${pkgs.util-linux}/bin/flock 9
+          if [ ! -e ${marker} ] || ! ${podman} image exists ${lib.escapeShellArg (image spec)}; then
+            ${
           if file != null
           then "${podman} load -i ${file}"
           else "${spec.imageStream} | ${podman} load"
         }
-          mkdir -p /var/lib/box-images
-          touch ${marker}
-        fi
+            touch ${marker}
+          fi
+        ) 9>${marker}.lock
       '';
     in {
       service = lib'.serviceOf lib'.mkBoxedPod args;
