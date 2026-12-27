@@ -115,6 +115,13 @@ for unit in me["confine"]:
                 raise AssertionError(f"{unit} failed")
             root = host.succeed(f"systemctl -M {m} show {unit} -p RootDirectory --value").strip()
             assert root != "", f"{unit} runs without confinement"
+        elif host.succeed(f"systemctl -M {m} show {unit} -p MainPID --value").strip() == "0" \
+                and host.succeed(f"systemctl -M {m} show {unit} -p TriggeredBy --value").strip() != "":
+            # A unit that a timer, a socket or a path starts has no process
+            # between two runs. The check leaves it unstarted, because its
+            # run may need the network, and reads the root it is given.
+            root = host.succeed(f"systemctl -M {m} show {unit} -p RootDirectory --value").strip()
+            assert root != "", f"{unit} runs without confinement"
         else:
             pid = host.succeed(f"systemctl -M {m} show {unit} -p MainPID --value").strip()
             if pid == "0":
