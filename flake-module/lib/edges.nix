@@ -181,5 +181,24 @@ in {
           })
           declared.lan.ports);
       };
+
+    # Where a host with the `bulkhead` options `host` takes connections to
+    # box `name` from devices: the entries of fenceOf's `lan`, and with
+    # `lan.tailnet` each of them at the host's tailnet address again.
+    devicePortsOf = host: name: let
+      inherit (lib'.fenceOf name) lan;
+      declared = config.flake.services.${name}.lan;
+    in
+      lan
+      ++ lib.optionals (declared != null && declared.tailnet) (map (l:
+        l
+        // {
+          interfaces = [host.tailnetInterface];
+          address =
+            if host.addresses.tailnet == null
+            then throw "service '${name}' sets `lan.tailnet` and runs on a host that declares no bulkhead.addresses.tailnet"
+            else host.addresses.tailnet;
+        })
+      lan);
   };
 }

@@ -33,6 +33,15 @@
         };
       };
 
+      options.bulkhead.tailnetInterface = lib.mkOption {
+        type = lib.types.str;
+        default = "tailscale0";
+        description = ''
+          The interface that carries this host's tailnet address, where the
+          `lan` ports of a service with `lan.tailnet` answer as well.
+        '';
+      };
+
       options.bulkhead.proxy.user = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;

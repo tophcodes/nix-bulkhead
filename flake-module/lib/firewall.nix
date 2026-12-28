@@ -117,8 +117,9 @@
             }
 
             # A service's `lan` address leads to its box, from the interfaces it
-            # names only. A box's port 443 at the host of a cross-host entry
-            # point leads to that entry point.
+            # names only, and with `lan.tailnet` so does the host's tailnet
+            # address. A box's port 443 at the host of a cross-host entry point
+            # leads to that entry point.
             chain lan {
               type nat hook prerouting priority dstnat; policy accept;${rules dnat}
             }

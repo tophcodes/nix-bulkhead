@@ -245,6 +245,15 @@ in {
                 example = {"443" = "api";};
                 description = "Port number at the address -> name of the port in `ports` it leads to.";
               };
+              tailnet = mkOption {
+                type = types.bool;
+                default = false;
+                description = ''
+                  Whether `ports` lead to the box at the host's tailnet address
+                  (`bulkhead.addresses.tailnet`) too, for connections that
+                  arrive on `bulkhead.tailnetInterface`.
+                '';
+              };
             };
           });
         };

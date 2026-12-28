@@ -88,8 +88,10 @@ in {
         # The example host runs it; the box checks' test host skips the
         # comparison.
         hosts = ["example"];
-        # Devices on two host interfaces reach it at one LAN address.
+        # Devices on two host interfaces reach it at one LAN address, and
+        # devices in the tailnet at the host's.
         lan = {
+          tailnet = true;
           interfaces = ["lanseg" "lanseg2"];
           address = "10.77.0.100";
           ports."8080" = "http";

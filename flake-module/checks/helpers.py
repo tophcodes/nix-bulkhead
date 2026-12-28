@@ -99,6 +99,49 @@ def lan_peer(seg):
     host.succeed(f"ip -n {peer} addr replace {peer_lan}/{net.prefixlen} dev lp")
     return host_lan, peer_lan, peer
 
+# The host interfaces lan_device gave a device, in the order it saw them.
+lan_devices = []
+
+def lan_device(interface, address):
+    # A device behind the host interface `interface`, in a namespace of its
+    # own, that sends to `address` over it. The host holds `address` there,
+    # and the interface is made if the test host lacks it. Returns the prefix
+    # that runs a command on the device.
+    if interface not in lan_devices:
+        lan_devices.append(interface)
+        number = len(lan_devices)
+        own, device = f"198.18.0.{number}", f"landevice{number}"
+        host.succeed(f"ip netns add {device}")
+        if host.execute(f"ip link show {interface}")[0] == 0:
+            host.succeed(
+                f"ip link add ld{number} type veth peer name ld netns {device}",
+                f"ip link set ld{number} master {interface} up",
+            )
+        else:
+            host.succeed(f"ip link add {interface} type veth peer name ld netns {device}")
+        host.succeed(
+            f"ip link set {interface} up",
+            f"ip route replace {own}/32 dev {interface}",
+            f"ip -n {device} addr add {own}/32 dev ld",
+            f"ip -n {device} link set ld up",
+        )
+    number = lan_devices.index(interface) + 1
+    host.succeed(
+        f"ip addr replace {address}/32 dev {interface}",
+        f"ip -n landevice{number} route replace {address}/32 dev ld",
+    )
+    return f"ip netns exec landevice{number}"
+
+def check_device_ports(name):
+    # Each LAN port of the box answers a device behind each interface it
+    # names, and a device behind another interface gets no connection.
+    for forward in boxes[name]["lan"]:
+        address, port = forward["address"], forward["port"]
+        with subtest(f"{name} answers devices at {address}:{port} on {', '.join(forward['interfaces'])} only"):
+            for interface in forward["interfaces"]:
+                assert connects(lan_device(interface, address), address, port), f"{interface} -> {address}:{port}"
+            assert not connects(lan_device("lanother", address), address, port), f"lanother -> {address}:{port}"
+
 host.wait_for_unit("multi-user.target")
 if any(is_pod(name) for name in boxes):
     host.succeed(f"{params['probeImage']} | podman load")

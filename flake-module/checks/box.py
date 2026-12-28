@@ -184,6 +184,8 @@ for seg in me["segments"]:
         for port in ports[box]:
             assert connects(f"ip netns exec {peer}", seg["address"], port), f"LAN peer -> {box}:{port}"
 
+check_device_ports(box)
+
 # The service's declared health, requested as the proxy sends a request.
 import time
 

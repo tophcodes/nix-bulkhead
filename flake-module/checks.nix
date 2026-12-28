@@ -10,7 +10,7 @@
   lib,
   ...
 }: let
-  inherit (config.bulkhead.lib) placementOf fenceOf sliceOf edgesOf refusedSystemCalls keptCapabilities podCapabilities checkHost checkTest;
+  inherit (config.bulkhead.lib) placementOf fenceOf sliceOf devicePortsOf edgesOf refusedSystemCalls keptCapabilities podCapabilities checkHost checkTest;
   inherit (config.flake) services;
   hostModulesOf = config.flake.modules.nixos;
   cfg = config.bulkhead.checks;
@@ -213,6 +213,8 @@ in {
         ];
 
       bulkhead.testHost = true;
+      # Where the ports of a service with `lan.tailnet` answer as well.
+      bulkhead.addresses.tailnet = lib.mkDefault "100.64.0.1";
 
       # The bridge of each LAN segment a box joins. The test script gives
       # the host an address there and puts a LAN peer next to the box.
@@ -329,6 +331,7 @@ in {
                 b
                 // fenceOf n
                 // {
+                  lan = devicePortsOf nodes.host.bulkhead n;
                   # The box's slice and the bounds its size grants on the
                   # test host.
                   slice = sliceOf n;

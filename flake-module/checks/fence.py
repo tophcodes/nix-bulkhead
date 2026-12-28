@@ -100,6 +100,8 @@ with subtest(f"no box can send under the address of {box}"):
     inbox(stranger, f"ip addr del {me['address']}/32 dev eth0")
     assert dropped("spoofed") > before, "a forged source address passed the host end of the veth"
 
+check_device_ports(box)
+
 for seg in me["segments"]:
     net = ipaddress.ip_network(seg["subnet"])
     host_lan, peer_lan, peer = lan_peer(seg)

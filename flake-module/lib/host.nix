@@ -34,7 +34,7 @@ in {
       pkgs,
       ...
     }: let
-      boxes = lib.mapAttrs (name: b: b // lib'.fenceOf name) config.bulkhead.boxes;
+      boxes = lib.mapAttrs (name: b: b // lib'.fenceOf name // {lan = lib'.devicePortsOf config.bulkhead name;}) config.bulkhead.boxes;
       nixosBoxes = lib.filterAttrs (_: b: b.kind == "nixos") boxes;
       # What this host's NixOS boxes are evaluated with, before a box's own
       # `boxSystem`.
