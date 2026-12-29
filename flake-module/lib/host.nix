@@ -90,7 +90,9 @@ in {
           # The test host of the checks keeps UTC and the checks' nixpkgs.
           ++ lib.optionals (nixosBoxes != {} && !config.bulkhead.testHost) [
             {
-              assertion = toString pkgs.path == toString boxSystem.nixpkgs;
+              # In a Nix store with a root of its own, `pkgs.path` is the place
+              # on disk, which ends in the path below /nix/store.
+              assertion = lib.hasSuffix (toString boxSystem.nixpkgs) (toString pkgs.path);
               message = "host '${config.networking.hostName}' runs nixpkgs ${toString pkgs.path}, and bulkhead.boxSystem evaluates its boxes with ${toString boxSystem.nixpkgs}; set bulkhead.boxSystem.hosts.${config.networking.hostName}.nixpkgs";
             }
             {
