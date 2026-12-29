@@ -78,7 +78,7 @@ the `postgres` and `freshrss` boxes.
 - **Firewall.** bulkhead writes its own nftables table. A box accepts
   connections only from the reverse proxy and from services that list it in
   `reaches`. It cannot reach the LAN or other hosts, and it reaches the
-  internet only with `internet = true`. Packets with a faked source address get
+  internet only with `internet = true`, or on the ports it lists there. Packets with a faked source address get
   dropped.
 - **Other hosts.** A box reaches a service on another host only through that
   host's reverse proxy, over the tailnet.

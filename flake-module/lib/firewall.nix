@@ -17,8 +17,8 @@
       proxyUser,
     }: let
       addresses = lib.mapAttrsToList (_: b: b.address) boxes;
-      # The boxes whose service declares no `internet`.
-      offline = lib.mapAttrsToList (_: b: b.address) (lib.filterAttrs (_: b: !b.internet) boxes);
+      # The boxes whose service does not declare `internet = true`.
+      offline = lib.mapAttrsToList (_: b: b.address) (lib.filterAttrs (_: b: b.internet != true) boxes);
       ifnames = names: "{ ${lib.concatMapStringsSep ", " (n: ''"${n}"'') names} }";
       # Rules at the indentation of a chain's body, each on its own line
       # after the line it follows. An empty list adds no line.
@@ -39,6 +39,10 @@
       pastHost = perBox (b:
         map (d: ''iifname "${b.veth}" ip saddr ${b.address} ip daddr ${d.address} tcp dport ${toString d.port} accept'')
         (b.crossHostEntryPoints ++ b.lanEdges));
+      # Before the drop of `offline`, for the boxes that list ports.
+      publicPorts = perBox (b:
+        lib.optional (lib.isList b.internet)
+        "ip saddr ${b.address} ct state new ip daddr != @addresses meta l4proto { tcp, udp } th dport { ${lib.concatMapStringsSep ", " toString (lib.unique b.internet)} } accept");
       intoBoxes = perBox (b:
         map (e: "ip saddr ${b.address} ip daddr ${e.address} tcp dport ${toString e.port} accept") b.reaches
         ++ map (l: "iifname ${ifnames l.interfaces} ip daddr ${b.address} tcp dport ${toString l.target} ct status dnat accept") b.lan);
@@ -82,8 +86,8 @@
             # which the chains below drop.
             counter host {}
             counter private {}
-            # New connections to public addresses from a box whose service
-            # declares no `internet`, which the forward chain drops.
+            # New connections to public addresses that the box's service does
+            # not declare in `internet`, which the forward chain drops.
             counter internet {}
 
             chain prerouting {
@@ -136,9 +140,9 @@
               # the LAN to one port at another host's `lan` address. Boxes on
               # this host are in `addresses` and keep their edges below. IPv6
               # passes between links other than the boxes' own. A box in
-              # `offline` reaches no public address either.
+              # `offline` reaches public addresses on its declared ports alone.
               meta nfproto ipv6 iifname != "ve-*" oifname != "ve-*" accept${rules pastHost}
-              iifname "ve-*" ct state new ip daddr != @addresses ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } counter name private drop
+              iifname "ve-*" ct state new ip daddr != @addresses ip daddr { 10.0.0.0/8, 100.64.0.0/10, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } counter name private drop${rules publicPorts}
               ip saddr @offline ct state new ip daddr != @addresses counter name internet drop
               ip daddr != @addresses accept
               ct state established,related accept${rules intoBoxes}

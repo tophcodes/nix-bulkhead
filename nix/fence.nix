@@ -20,7 +20,7 @@ in {
       present = fixtures ++ ["box-check-stranger"];
       # A host on the internet: an address in TEST-NET-3, outside every
       # private range the fence knows, on the test host's VLAN. It listens
-      # on 9999; fence.py routes the test host to it.
+      # on 9998 and 9999; fence.py routes the test host to it.
       nodes.internet = {
         networking.interfaces.eth1.ipv4.addresses = [
           {
@@ -28,15 +28,17 @@ in {
             prefixLength = 24;
           }
         ];
-        networking.firewall.allowedTCPPorts = [9999];
-        systemd.services.listener = {
-          wantedBy = ["multi-user.target"];
-          serviceConfig.ExecStart = "${pkgs.netcat-openbsd}/bin/nc -lk 9999";
+        networking.firewall.allowedTCPPorts = [9998 9999];
+        systemd.services."listener@" = {
+          scriptArgs = "%i";
+          script = "exec ${pkgs.netcat-openbsd}/bin/nc -lk $1";
         };
+        systemd.targets.multi-user.wants = ["listener@9998.service" "listener@9999.service"];
       };
       script =
         ''
-          internet.wait_for_unit("listener.service")
+          internet.wait_for_unit("listener@9998.service")
+          internet.wait_for_unit("listener@9999.service")
         ''
         + lib.concatMapStrings (n: ''
           box = "${n}"

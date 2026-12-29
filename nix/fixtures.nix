@@ -11,7 +11,8 @@
 # - a pod without a user namespace, with data of a second generation, a
 #   credential and a test container.
 #
-# box-check-a, the edges' target, is the one box with `internet`.
+# box-check-a, the edges' target, reaches every public port, and
+# box-check-hostids one of them. The others declare no `internet`.
 #
 # box-check-b and box-check-pod bring box-check-a along as their edge's
 # target, box-check-b directly and box-check-pod through the proxy, and the
@@ -81,7 +82,6 @@ in {
         data = "/var/lib/box-check-a";
       }
       // {
-        # The one fixture that reaches public addresses.
         internet = true;
         # The pod reaches it through the proxy at this name.
         domain.name = "a.box-check.test";
@@ -339,6 +339,8 @@ in {
         path = "/";
         untested = "its own container exits at once, and a test container answers in its place";
       };
+      # One of the two ports the fence check's public host listens on.
+      internet = [9999];
       hostIds = {
         uid = 1500;
         gid = 1500;

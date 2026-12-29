@@ -27,7 +27,8 @@ VM test covers the parts the box brings itself.
 - **Gain capabilities.** A box gets podman's default capabilities. A NixOS
   container also gets `CAP_SYS_ADMIN`, `CAP_SYS_PTRACE` and `CAP_NET_ADMIN`,
   which only work inside the box's own namespaces. Evaluation fails for a pod
-  that asks for more.
+  that asks for more. nspawn also masks parts of `/proc`; the box's root can
+  mount an unmasked one, so count on the user namespace and not on the mask.
 - **Use blocked system calls.** The filter blocks `io_uring`, `userfaultfd`,
   `add_key`, `kcmp` and everything else podman blocks.
 - **Change secrets.** Each secret is read-only and only present in the box that
@@ -128,8 +129,9 @@ there. You also have to watch memory, disk and process counts per box, keep
 their logs, and move a box when its host runs short.
 
 **The internet.** A box with `internet = true` reaches every public address.
-An attacker in it can download tools and send data out. bulkhead has no
-allow list for destinations. A box without `internet` reaches no public
+An attacker in it can download tools and send data out. A list such as
+`internet = [443]` leaves these ports alone, so the box can send no mail
+itself. bulkhead has no allow list for destinations. A box without `internet` reaches no public
 address, but the host's DNS resolver answers every query, so data can still
 leave inside DNS queries. A connection to a box with `internet`, or to a proxy
 route that forwards outside, works as a relay.

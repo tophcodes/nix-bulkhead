@@ -109,13 +109,16 @@ in {
         };
 
         internet = mkOption {
-          type = types.bool;
+          type = types.either types.bool (types.nonEmptyListOf types.port);
           default = false;
+          example = [443];
           description = ''
             Whether the service's box opens connections to public addresses,
-            such as update checks, federation, webhooks or a mail relay. The
-            host drops and counts them from a box without it. The resolver,
-            the proxy, edges and LAN segments stay reachable either way.
+            such as update checks, federation, webhooks or a mail relay. A
+            list of ports admits TCP and UDP to these ports alone; `true`
+            admits every port and protocol. The host drops and counts the
+            rest. The resolver, the proxy, edges and LAN segments stay
+            reachable either way.
           '';
         };
 
